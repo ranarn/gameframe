@@ -214,19 +214,22 @@ fn taskbar_is_set_from_the_config_flag() {
 fn each_trigger_passes_its_explicit_flag_to_set_taskbar() {
     // An automatic apply must never be explicit, or it would undo the
     // hotkey-show override; a user request must always be.
-    for (trigger, expected) in [
-        (Trigger::AutoApply, false),
-        (Trigger::Hotkey, true),
-        (Trigger::Tray, true),
-        (Trigger::LiveReapply, true),
-    ] {
+    // A drift re-apply never touches the taskbar, so it records no call.
+    let cases: [(Trigger, &[bool]); 5] = [
+        (Trigger::AutoApply, &[false]),
+        (Trigger::Hotkey, &[true]),
+        (Trigger::Tray, &[true]),
+        (Trigger::LiveReapply, &[true]),
+        (Trigger::Drift, &[]),
+    ];
+    for (trigger, expected) in cases {
         let ops = tracked_ops(true);
 
         apply_zone_with(&ops, hwnd(), trigger);
 
         assert_eq!(
-            *ops.taskbar_explicit.borrow(),
-            [expected],
+            ops.taskbar_explicit.borrow().as_slice(),
+            expected,
             "{trigger:?} explicit flag"
         );
     }
