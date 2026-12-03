@@ -1,6 +1,8 @@
 //! The Settings window's About tab: version, license, source link and the
 //! voluntary donation link.
 
+use crate::ui_helpers::section_separator;
+
 /// The license shown in the About tab, from `Cargo.toml` (single source).
 const LICENSE: &str = env!("CARGO_PKG_LICENSE");
 
@@ -38,8 +40,6 @@ fn funding_custom_url(funding_yml: &str) -> Option<String> {
 fn donation_url() -> Option<String> {
     funding_custom_url(FUNDING_YML)
 }
-
-use crate::ui_helpers::section_separator;
 
 /// Renders the About tab: version, license, source link and the
 /// voluntary donation link.
