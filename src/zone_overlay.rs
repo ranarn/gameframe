@@ -290,20 +290,26 @@ impl OverlayPlacement {
         true
     }
 
+    /// Whether the window has not yet reached the requested origin, so frames
+    /// must keep coming until `observe` sees it arrive.
+    fn move_pending(&self) -> bool {
+        self.shown
+            != Point {
+                x: self.requested.x,
+                y: self.requested.y,
+            }
+    }
+
     /// Adopts the window's reported outer origin, in screen pixels. When the
     /// viewport reports none, falls back to the requested origin so pointer
-    /// math cannot stay stuck at a stale position.
+    /// math cannot stay stuck at a stale position; that brings the one-frame
+    /// offset back on platforms that cannot report it (an accepted trade-off).
     fn observe(&mut self, origin: Option<Point>) {
         self.shown = origin.unwrap_or(Point {
             x: self.requested.x,
             y: self.requested.y,
         });
     }
-}
-
-/// A window outer-rect origin in points as a screen-pixel point.
-fn origin_from_points(x: f32, y: f32, scale: f32) -> Point {
-    point_from_points(x, y, scale)
 }
 
 /// Whether the taskbar is out of the way, so the overlay may cover the full
@@ -589,11 +595,15 @@ impl OverlayApp<'_> {
         let scale = scale_of(ctx);
         let outer = ctx.input(|i| i.viewport().outer_rect);
         self.placement
-            .observe(outer.map(|r| origin_from_points(r.min.x, r.min.y, scale)));
+            .observe(outer.map(|r| point_from_points(r.min.x, r.min.y, scale)));
+        // The move lands a frame or more later; keep frames coming until it
+        // is observed, without waiting for input.
+        if self.placement.move_pending() {
+            ctx.request_repaint();
+        }
         if !self.placement.request(want) {
             return;
         }
-        // The move lands a frame later; repaint so it is observed promptly.
         ctx.request_repaint();
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
             pixels_to_points(want.x, scale),
@@ -1141,10 +1151,18 @@ mod editor_ui_tests {
     }
 
     #[test]
-    fn reported_outer_origin_converts_points_to_screen_pixels() {
-        // 125% DPI: 38.4 points is 48 physical pixels.
-        assert_eq!(origin_from_points(38.4, 0.0, 1.25), Point { x: 48, y: 0 });
-        assert_eq!(origin_from_points(10.0, 20.0, 1.0), Point { x: 10, y: 20 });
+    fn a_move_stays_pending_until_the_window_reaches_the_requested_origin() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(!p.move_pending());
+
+        assert!(p.request(WORK_AREA_RIGHT));
+        assert!(p.move_pending());
+
+        p.observe(Some(Point { x: 0, y: 0 }));
+        assert!(p.move_pending(), "old position re-read: still pending");
+
+        p.observe(Some(Point { x: 48, y: 0 }));
+        assert!(!p.move_pending());
     }
 
     #[test]
