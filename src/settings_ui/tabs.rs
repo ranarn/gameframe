@@ -47,6 +47,7 @@ fn games_columns(row: egui::Rect, spacing: f32) -> GamesColumns {
         remove,
     }
 }
+
 /// Stand-in for an exe whose icon couldn't be read: a rounded outline.
 fn paint_generic_icon(ui: &egui::Ui, rect: egui::Rect) {
     let stroke = egui::Stroke::new(1.5, ui.visuals().weak_text_color());
@@ -284,6 +285,13 @@ mod tests {
         found
     }
 
+    /// Width of a checkbox's box plus its gap to the label (the test context
+    /// uses egui's default spacing, as does the app).
+    fn checkbox_box_width() -> f32 {
+        let spacing = egui::Spacing::default();
+        spacing.icon_width + spacing.icon_spacing
+    }
+
     /// Runs the real Games section in a window `width` points wide and returns
     /// the output of the last of a few frames, plus the right edge of the
     /// scroll area's content (the real inset the rows must stay inside).
@@ -368,11 +376,11 @@ mod tests {
     #[test]
     fn no_checkbox_starts_left_of_the_name_column_in_a_narrow_window() {
         let (output, column_left, _) = render_games(300.0);
-        let spacing = egui::Spacing::default();
-        // A checkbox label starts after the box and its gap.
-        let box_width = spacing.icon_width + spacing.icon_spacing;
+        let box_width = checkbox_box_width();
         for label in ["Auto-apply", "Game cursor"] {
-            for (left, _, _) in text_rects(&output, label) {
+            let labels = text_rects(&output, label);
+            assert!(!labels.is_empty(), "{label} is not painted at all");
+            for (left, _, _) in labels {
                 assert!(
                     left - box_width >= column_left - 0.5,
                     "{label} box starts at {} left of the name column at {column_left}",
@@ -387,10 +395,11 @@ mod tests {
         let (output, _, _) = render_games(560.0);
         let long = text_rects(&output, "An Extremely")[0];
         let auto_apply = text_rects(&output, "Auto-apply")[2];
-        // The checkbox label starts after the box itself, so require a gap
-        // clearly beyond that: the item spacing, not mere non-overlap.
+        // The checkbox label starts after the box itself, so the gap to the
+        // label is the item spacing plus the box width.
+        let gap = egui::Spacing::default().item_spacing.x + checkbox_box_width();
         assert!(
-            long.1 + 4.0 < auto_apply.0,
+            long.1 + gap - 0.5 < auto_apply.0,
             "name ends at {} but the checkbox label starts at {}",
             long.1,
             auto_apply.0

@@ -23,7 +23,8 @@ struct Worker {
 /// retried (or re-read from disk) on later frames.
 #[derive(Default)]
 pub(super) struct ExeIcons {
-    /// `None` value: extraction failed. A path still being extracted is only in\n    /// `requested`.
+    /// `None` value: extraction failed. A path still being extracted is only in
+    /// `requested`.
     textures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     requested: HashSet<PathBuf>,
     worker: Option<Worker>,
