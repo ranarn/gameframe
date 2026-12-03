@@ -257,15 +257,27 @@ fn overlay_bounds(
     if hide_taskbar { monitor } else { work_area() }
 }
 
+/// Frames to wait for a requested move to show up before giving up.
+const MAX_PENDING_FRAMES: u32 = 30;
+/// Pixels the reported origin may differ from the requested one and still
+/// count as arrived: points/pixels rounding at fractional DPI scales.
+const ORIGIN_TOLERANCE_PX: i32 = 1;
+
 /// Where the overlay window really is versus where it was last told to go.
 /// Position and size go out as two viewport commands that take effect a frame
 /// later, so pointer math must use `shown` (what the viewport reports), not
 /// `requested`, or the pointer is offset for one frame after a resize. Only
 /// the origin matters for pointer math, so only it is tracked.
+///
+/// A move that never lands on the requested origin (OS clamping, rounding,
+/// outer vs inner origin) is not retried: after `MAX_PENDING_FRAMES` the
+/// reported origin is accepted as final, so frames stop being forced. Pointer
+/// math keeps using that real origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPlacement {
     shown: Point,
     requested: MonitorGeometry,
+    waited: u32,
 }
 
 impl OverlayPlacement {
@@ -277,6 +289,14 @@ impl OverlayPlacement {
                 y: bounds.y,
             },
             requested: bounds,
+            waited: 0,
+        }
+    }
+
+    fn requested_origin(&self) -> Point {
+        Point {
+            x: self.requested.x,
+            y: self.requested.y,
         }
     }
 
@@ -287,31 +307,33 @@ impl OverlayPlacement {
             return false;
         }
         self.requested = want;
+        self.waited = 0;
         true
     }
 
-    /// Whether the window has not yet reached the requested origin, so frames
-    /// must keep coming until `observe` sees it arrive.
+    fn at_requested_origin(&self) -> bool {
+        let want = self.requested_origin();
+        (self.shown.x - want.x).abs() <= ORIGIN_TOLERANCE_PX
+            && (self.shown.y - want.y).abs() <= ORIGIN_TOLERANCE_PX
+    }
+
+    /// Whether frames must keep coming: the window is not yet at the
+    /// requested origin (within tolerance) and the wait cap has not run out.
     fn move_pending(&self) -> bool {
-        self.shown
-            != Point {
-                x: self.requested.x,
-                y: self.requested.y,
-            }
+        !self.at_requested_origin() && self.waited < MAX_PENDING_FRAMES
     }
 
     /// Adopts the window's reported outer origin, in screen pixels. When the
-    /// viewport reports none, falls back to the requested origin so pointer
-    /// math cannot stay stuck at a stale position; that brings the one-frame
-    /// offset back on platforms that cannot report it (an accepted trade-off).
+    /// viewport reports none, falls back to the requested origin; that brings
+    /// the one-frame offset back on platforms that cannot report it (an
+    /// accepted trade-off).
     fn observe(&mut self, origin: Option<Point>) {
-        self.shown = origin.unwrap_or(Point {
-            x: self.requested.x,
-            y: self.requested.y,
-        });
+        self.shown = origin.unwrap_or_else(|| self.requested_origin());
+        if !self.at_requested_origin() {
+            self.waited = self.waited.saturating_add(1);
+        }
     }
 }
-
 /// Whether the taskbar is out of the way, so the overlay may cover the full
 /// monitor: what the session has hidden, or -- when the taskbar was already
 /// hidden at open and the toggle is locked -- the setting the editor opened
@@ -1162,6 +1184,27 @@ mod editor_ui_tests {
         assert!(p.move_pending(), "old position re-read: still pending");
 
         p.observe(Some(Point { x: 48, y: 0 }));
+        assert!(!p.move_pending());
+    }
+
+    #[test]
+    fn a_move_that_never_lands_stops_forcing_frames_and_keeps_the_real_origin() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(p.request(WORK_AREA_RIGHT));
+        let clamped = Point { x: 40, y: 0 };
+        for _ in 0..MAX_PENDING_FRAMES {
+            assert!(p.move_pending());
+            p.observe(Some(clamped));
+        }
+        assert!(!p.move_pending());
+        assert_eq!(p.shown, clamped);
+    }
+
+    #[test]
+    fn a_one_pixel_rounding_difference_counts_as_arrived() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(p.request(WORK_AREA_RIGHT));
+        p.observe(Some(Point { x: 47, y: 0 }));
         assert!(!p.move_pending());
     }
 
