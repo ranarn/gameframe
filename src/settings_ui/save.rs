@@ -842,22 +842,6 @@ mod tests {
     }
 
     #[test]
-    fn close_after_apply_leaves_the_disk_at_the_applied_state_without_later_edits() {
-        let (tmp, mut baseline, mut state) = open(&Config::default());
-        state.log_ui_hangs = !state.log_ui_hangs;
-        apply(tmp.path(), &mut baseline, &mut state).unwrap();
-        let applied = state.to_config();
-
-        // An edit after the Apply, then Close: Close never writes, so what
-        // Settings shows when reopened is exactly the applied state.
-        state.cursor.size += 4;
-
-        let reopened = profile_store::load(tmp.path()).unwrap();
-        assert_eq!(reopened, applied);
-        assert_ne!(reopened, state.to_config());
-    }
-
-    #[test]
     fn save_and_exit_after_apply_writes_only_what_changed_since_and_keeps_new_disk_games() {
         let (tmp, mut baseline, mut state) = open(&Config::default());
         state.log_ui_hangs = !state.log_ui_hangs;

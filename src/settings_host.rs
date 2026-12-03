@@ -113,6 +113,8 @@ pub struct SettingsProcess<C: ProcessHandle = Child> {
     events: Receiver<Event>,
     reader_done: bool,
     exited: bool,
+    /// Whether a tray-side refresh already covers everything the child wrote (see [`track_refresh`]).
+    refreshed: bool,
     close_grace: Duration,
     /// Runs once, with the child's id, when it has ended however it ended
     /// (exit, kill, crash): the tray process undoes what a child killed
@@ -226,6 +228,7 @@ impl<C: ProcessHandle> SettingsProcess<C> {
             events,
             reader_done: false,
             exited: false,
+            refreshed: false,
             close_grace: CLOSE_GRACE,
             on_ended: None,
             context,
@@ -348,9 +351,8 @@ impl<C: ProcessHandle> Drop for SettingsProcess<C> {
 /// forgets its cached config when the child wrote the file, and runs update
 /// events for the tray.
 ///
-/// Reports whether the child applied its settings (still open) and whether it
-/// has exited (and `settings` is now `None`), so the caller can apply what
-/// Settings may have changed.
+/// Reports whether the tray must refresh what Settings may have changed (see
+/// [`SettingsService::refresh`]); after the child's exit `settings` is `None`.
 pub(crate) fn service_settings(
     tray: &Tray,
     config_dir: &Path,
@@ -361,8 +363,8 @@ pub(crate) fn service_settings(
         return SettingsService::default();
     };
     let polled = process.poll();
-    let mut applied = false;
     let mut games_changed = false;
+    let refresh = track_refresh(&mut process.refreshed, &polled.messages, polled.exited);
     for msg in polled.messages {
         let reply = react_to_child_message(
             msg,
@@ -371,7 +373,6 @@ pub(crate) fn service_settings(
                 config_dir,
                 context: &mut process.context,
                 offered_update,
-                applied: &mut applied,
                 games_changed: &mut games_changed,
             },
         );
@@ -386,21 +387,42 @@ pub(crate) fn service_settings(
         }
     }
     SettingsService {
-        applied,
+        refresh,
         games_changed,
-        exited: polled.exited,
     }
 }
 
 /// What [`service_settings`] found.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SettingsService {
-    /// The child applied its settings since the last pass.
-    pub applied: bool,
+    /// The tray must re-register the hotkeys and reload the cursor: the child
+    /// applied its settings, or it exited with changes no refresh has covered
+    /// yet (Save and Exit's exit follows its own apply and needs none).
+    pub refresh: bool,
     /// A window picked in Settings was handled: a game may have been tracked.
     pub games_changed: bool,
-    /// The child has exited.
-    pub exited: bool,
+}
+
+/// Decides whether this pass needs the tray-side refresh, and keeps
+/// `refreshed` (whether a refresh already covers everything the child wrote)
+/// across passes. `SettingsApplied` is the refresh; a later config write
+/// (`ConfigChanged`, a re-apply, a picked window) un-covers it. Without any
+/// apply the exit still refreshes, as a plain Close always did.
+fn track_refresh(refreshed: &mut bool, messages: &[ChildMsg], exited: bool) -> bool {
+    let mut applied = false;
+    for msg in messages {
+        match msg {
+            ChildMsg::SettingsApplied => {
+                applied = true;
+                *refreshed = true;
+            }
+            ChildMsg::ConfigChanged | ChildMsg::ReapplyAll | ChildMsg::ApplyToWindow(_) => {
+                *refreshed = false;
+            }
+            _ => {}
+        }
+    }
+    applied || (exited && !*refreshed)
 }
 
 /// What the tray process does on a Settings child's behalf; the real one is
@@ -410,9 +432,6 @@ trait ChildEffects {
     fn set_context(&mut self, context: TickContext);
     /// The child wrote the config file: drop the cached copy.
     fn forget_config(&mut self);
-    /// The child applied its settings and keeps running: the hotkeys and the
-    /// game cursor must follow the saved config now, as they do on close.
-    fn settings_applied(&mut self);
     /// Live re-applies the saved Zone to the running tracked games and returns
     /// one status line per game that could not be repositioned.
     fn reapply_all(&mut self) -> Vec<String>;
@@ -434,7 +453,8 @@ fn react_to_child_message(msg: ChildMsg, effects: &mut impl ChildEffects) -> Opt
     match msg {
         ChildMsg::Context(context) => effects.set_context(context),
         ChildMsg::ConfigChanged => effects.forget_config(),
-        ChildMsg::SettingsApplied => effects.settings_applied(),
+        // Decided per pass by [`track_refresh`], which sees the order of messages.
+        ChildMsg::SettingsApplied => {}
         ChildMsg::ReapplyAll => {
             // The Zone was just saved by the child, behind this process's cache.
             effects.forget_config();
@@ -469,7 +489,6 @@ struct TrayEffects<'a> {
     config_dir: &'a Path,
     context: &'a mut TickContext,
     offered_update: &'a mut Option<UpdateInfo>,
-    applied: &'a mut bool,
     /// Set when a window was picked in Settings: the game cursor must be reloaded.
     games_changed: &'a mut bool,
 }
@@ -477,10 +496,6 @@ struct TrayEffects<'a> {
 impl ChildEffects for TrayEffects<'_> {
     fn set_context(&mut self, context: TickContext) {
         *self.context = context;
-    }
-
-    fn settings_applied(&mut self) {
-        *self.applied = true;
     }
 
     fn forget_config(&mut self) {
@@ -885,9 +900,6 @@ mod tests {
         fn forget_config(&mut self) {
             self.calls.push("forget".into());
         }
-        fn settings_applied(&mut self) {
-            self.calls.push("applied".into());
-        }
         fn reapply_all(&mut self) -> Vec<String> {
             self.calls.push("reapply".into());
             self.answer.clone()
@@ -927,11 +939,72 @@ mod tests {
     }
 
     #[test]
-    fn an_apply_in_the_open_settings_window_reaches_the_tray_side_without_an_answer() {
-        assert_eq!(
-            react(ChildMsg::SettingsApplied),
-            (None, vec!["applied".to_string()])
-        );
+    fn an_apply_message_needs_no_answer_and_no_effect_of_its_own() {
+        assert_eq!(react(ChildMsg::SettingsApplied), (None, Vec::new()));
+    }
+
+    /// One service pass over `rig`'s process: whether the tray refreshes.
+    fn pass(rig: &mut Rig) -> bool {
+        let polled = rig.process.poll();
+        track_refresh(&mut rig.process.refreshed, &polled.messages, polled.exited)
+    }
+
+    fn tell(rig: &Rig, msg: ChildMsg) {
+        rig.to_tray.send(Event::Msg(msg)).unwrap();
+    }
+
+    #[test]
+    fn an_apply_refreshes_once_and_the_window_stays_open() {
+        let mut rig = rig();
+        tell(&rig, ChildMsg::ConfigChanged);
+        tell(&rig, ChildMsg::SettingsApplied);
+        assert!(pass(&mut rig));
+        assert!(!pass(&mut rig), "nothing new on the next pass");
+    }
+
+    #[test]
+    fn save_and_exit_refreshes_once_not_again_on_the_exit() {
+        let mut rig = rig();
+        tell(&rig, ChildMsg::ConfigChanged);
+        tell(&rig, ChildMsg::SettingsApplied);
+        assert!(pass(&mut rig), "the apply refreshes");
+
+        rig.exit_code.set(Some(0));
+        rig.to_tray.send(Event::Eof).unwrap();
+        assert!(!pass(&mut rig), "the exit adds no second refresh");
+    }
+
+    #[test]
+    fn a_plain_close_without_an_apply_still_refreshes_on_exit() {
+        let mut rig = rig();
+        rig.exit_code.set(Some(0));
+        rig.to_tray.send(Event::Eof).unwrap();
+        assert!(pass(&mut rig));
+    }
+
+    #[test]
+    fn a_close_after_an_apply_and_a_later_config_write_still_refreshes_on_exit() {
+        let mut rig = rig();
+        tell(&rig, ChildMsg::ConfigChanged);
+        tell(&rig, ChildMsg::SettingsApplied);
+        assert!(pass(&mut rig));
+
+        tell(&rig, ChildMsg::ConfigChanged);
+        assert!(!pass(&mut rig), "the write alone refreshes nothing yet");
+        rig.exit_code.set(Some(0));
+        rig.to_tray.send(Event::Eof).unwrap();
+        assert!(pass(&mut rig), "the exit covers the later write");
+    }
+
+    #[test]
+    fn an_apply_and_the_exit_in_one_pass_refresh_once() {
+        let mut rig = rig();
+        tell(&rig, ChildMsg::ConfigChanged);
+        tell(&rig, ChildMsg::SettingsApplied);
+        rig.exit_code.set(Some(0));
+        rig.to_tray.send(Event::Eof).unwrap();
+        assert!(pass(&mut rig));
+        assert!(!pass(&mut rig));
     }
 
     #[test]
