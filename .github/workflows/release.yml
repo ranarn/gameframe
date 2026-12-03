@@ -14,11 +14,11 @@ on:
         type: boolean
         default: false
       allow-major:
-        description: Deliberately release a new major version (e.g. 1.0.0); without it a major bump below 1.0 is refused
+        description: Deliberately release a new major version (e.g. 1.0.0 or 2.0.0); without it any major bump is refused, before and after 1.0
         type: boolean
         default: false
       minor-pre-major:
-        description: Below 1.0, release a breaking change as a minor bump (e.g. 0.5.0 -> 0.6.0) instead of 1.0.0
+        description: Only matters below 1.0 - release a breaking change as a minor bump (e.g. 0.5.0 -> 0.6.0) instead of 1.0.0
         type: boolean
         default: false
 
@@ -108,16 +108,16 @@ jobs:
             echo "::error::Cannot compare versions: previous '$prev' (tag '$PREV_TAG'), next '$VERSION'. Both must start with a numeric major."
             exit 1
           fi
-          if [ "$next_major" -gt "$prev_major" ] && [ "$prev_major" -lt 1 ]; then
+          if [ "$next_major" -gt "$prev_major" ]; then
             if [ "$ALLOW_MAJOR" = "true" ]; then
               echo "Major guard: $prev -> $VERSION is a major bump, allowed by allow-major"
             else
               echo "Major guard: $prev -> $VERSION is a major bump, refused"
-              echo "::error::Release Pilot computed $VERSION from $prev, a major bump while below 1.0. If this jump is intended, re-run the workflow with allow-major enabled."
+              echo "::error::Release Pilot computed $VERSION from $prev, a major bump. If this jump is intended, re-run the workflow with allow-major enabled."
               exit 1
             fi
           else
-            echo "Major guard: $prev -> $VERSION, allowed (no major bump from below 1.0)"
+            echo "Major guard: $prev -> $VERSION, allowed (no major bump)"
           fi
 
   build:
