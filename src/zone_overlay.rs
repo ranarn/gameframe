@@ -260,10 +260,11 @@ fn overlay_bounds(
 /// Where the overlay window really is versus where it was last told to go.
 /// Position and size go out as two viewport commands that take effect a frame
 /// later, so pointer math must use `shown` (what the viewport reports), not
-/// `requested`, or the pointer is offset for one frame after a resize.
+/// `requested`, or the pointer is offset for one frame after a resize. Only
+/// the origin matters for pointer math, so only it is tracked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPlacement {
-    shown: MonitorGeometry,
+    shown: Point,
     requested: MonitorGeometry,
 }
 
@@ -271,7 +272,10 @@ impl OverlayPlacement {
     /// A window created at `bounds`, so it is already where it was asked to be.
     fn new(bounds: MonitorGeometry) -> Self {
         Self {
-            shown: bounds,
+            shown: Point {
+                x: bounds.x,
+                y: bounds.y,
+            },
             requested: bounds,
         }
     }
@@ -286,14 +290,20 @@ impl OverlayPlacement {
         true
     }
 
-    /// Adopts the window's reported outer origin, in screen pixels; `None`
-    /// (not reported yet) keeps the previous one.
-    fn observe(&mut self, origin: Option<(i32, i32)>) {
-        if let Some((x, y)) = origin {
-            self.shown.x = x;
-            self.shown.y = y;
-        }
+    /// Adopts the window's reported outer origin, in screen pixels. When the
+    /// viewport reports none, falls back to the requested origin so pointer
+    /// math cannot stay stuck at a stale position.
+    fn observe(&mut self, origin: Option<Point>) {
+        self.shown = origin.unwrap_or(Point {
+            x: self.requested.x,
+            y: self.requested.y,
+        });
     }
+}
+
+/// A window outer-rect origin in points as a screen-pixel point.
+fn origin_from_points(x: f32, y: f32, scale: f32) -> Point {
+    point_from_points(x, y, scale)
 }
 
 /// Whether the taskbar is out of the way, so the overlay may cover the full
@@ -351,7 +361,7 @@ fn apply_choice(
 /// `zone` (screen pixels) relative to the overlay's top-left corner `origin`,
 /// which moves when the overlay switches between the monitor and the work
 /// area.
-fn zone_in_overlay(zone: &Zone, origin: MonitorGeometry) -> Zone {
+fn zone_in_overlay(zone: &Zone, origin: Point) -> Zone {
     Zone {
         x: zone.x - origin.x,
         y: zone.y - origin.y,
@@ -578,13 +588,13 @@ impl OverlayApp<'_> {
         let want = overlay_bounds(hide, self.monitor, win32::primary_work_area);
         let scale = scale_of(ctx);
         let outer = ctx.input(|i| i.viewport().outer_rect);
-        self.placement.observe(outer.map(|r| {
-            let p = point_from_points(r.min.x, r.min.y, scale);
-            (p.x, p.y)
-        }));
+        self.placement
+            .observe(outer.map(|r| origin_from_points(r.min.x, r.min.y, scale)));
         if !self.placement.request(want) {
             return;
         }
+        // The move lands a frame later; repaint so it is observed promptly.
+        ctx.request_repaint();
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
             pixels_to_points(want.x, scale),
             pixels_to_points(want.y, scale),
@@ -595,17 +605,18 @@ impl OverlayApp<'_> {
         )));
     }
 
-    /// What the overlay window currently covers, in screen pixels.
-    fn bounds(&self) -> MonitorGeometry {
+    /// The overlay window's top-left corner, in screen pixels.
+    fn origin(&self) -> Point {
         self.placement.shown
     }
 
     /// A pointer position in the overlay (points) as a screen-pixel point.
     fn screen_point(&self, pos: egui::Pos2, scale: f32) -> Point {
         let p = point_from_points(pos.x, pos.y, scale);
+        let origin = self.origin();
         Point {
-            x: p.x + self.bounds().x,
-            y: p.y + self.bounds().y,
+            x: p.x + origin.x,
+            y: p.y + origin.y,
         }
     }
 
@@ -636,7 +647,7 @@ impl OverlayApp<'_> {
         | EditorState::Resizing { live: zone, .. }
         | EditorState::Moving { live: zone, .. } = &self.state.editor
         {
-            let local = zone_in_overlay(zone, self.bounds());
+            let local = zone_in_overlay(zone, self.origin());
             for handle in Handle::ALL {
                 let center = handle_center(&local, handle, scale);
                 let color = egui::Color32::from_rgb(80, 200, 255);
@@ -658,7 +669,7 @@ impl OverlayApp<'_> {
     fn live_rect(&self, scale: f32) -> Option<egui::Rect> {
         self.state
             .live_zone()
-            .map(|zone| rect_from_zone(&zone_in_overlay(&zone, self.bounds()), scale))
+            .map(|zone| rect_from_zone(&zone_in_overlay(&zone, self.origin()), scale))
     }
 
     /// Whole-screen drag capture for the initial corner-to-corner draw
@@ -1091,21 +1102,34 @@ mod editor_ui_tests {
         assert_eq!(overlay_bounds(false, MONITOR, || WORK_AREA), WORK_AREA);
     }
 
+    const WORK_AREA_RIGHT: MonitorGeometry = MonitorGeometry {
+        x: 48,
+        y: 0,
+        width: 1872,
+        height: 1080,
+    };
+
     #[test]
-    fn shown_bounds_stay_until_the_window_reports_its_new_position() {
+    fn shown_origin_stays_until_the_window_reports_its_new_position() {
         let mut p = OverlayPlacement::new(MONITOR);
+        let before = p.shown;
 
         assert!(p.request(WORK_AREA_RIGHT));
         assert_eq!(
-            p.shown, MONITOR,
+            p.shown, before,
             "requesting a move must not move the origin"
         );
 
-        p.observe(None);
-        assert_eq!(p.shown, MONITOR);
+        p.observe(Some(Point { x: 48, y: 0 }));
+        assert_eq!(p.shown, Point { x: 48, y: 0 });
+    }
 
-        p.observe(Some((48, 0)));
-        assert_eq!((p.shown.x, p.shown.y), (48, 0));
+    #[test]
+    fn an_unreported_position_falls_back_to_the_requested_origin() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(p.request(WORK_AREA_RIGHT));
+        p.observe(None);
+        assert_eq!(p.shown, Point { x: 48, y: 0 });
     }
 
     #[test]
@@ -1116,17 +1140,17 @@ mod editor_ui_tests {
         assert!(!p.request(WORK_AREA_RIGHT));
     }
 
-    const WORK_AREA_RIGHT: MonitorGeometry = MonitorGeometry {
-        x: 48,
-        y: 0,
-        width: 1872,
-        height: 1080,
-    };
+    #[test]
+    fn reported_outer_origin_converts_points_to_screen_pixels() {
+        // 125% DPI: 38.4 points is 48 physical pixels.
+        assert_eq!(origin_from_points(38.4, 0.0, 1.25), Point { x: 48, y: 0 });
+        assert_eq!(origin_from_points(10.0, 20.0, 1.0), Point { x: 10, y: 20 });
+    }
 
     #[test]
     fn zone_keeps_its_screen_position_when_the_overlay_origin_moves() {
         // A taskbar on the left: the work area starts 48 px in.
-        let origin = MonitorGeometry { x: 48, ..MONITOR };
+        let origin = Point { x: 48, y: 0 };
         let zone = Zone {
             x: 100,
             y: 20,
@@ -1136,7 +1160,7 @@ mod editor_ui_tests {
         let local = zone_in_overlay(&zone, origin);
         assert_eq!((local.x, local.y), (52, 20));
         assert_eq!((local.width, local.height), (300, 200));
-        assert_eq!(zone_in_overlay(&zone, MONITOR), zone);
+        assert_eq!(zone_in_overlay(&zone, Point { x: 0, y: 0 }), zone);
     }
 
     #[test]
