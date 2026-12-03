@@ -251,16 +251,16 @@ pub fn decode_line<T: DeserializeOwned>(line: &str) -> Option<T> {
     serde_json::from_str(line.trim()).ok()
 }
 
-/// What the child has received but not consumed yet.
 /// The tracked-games changes reported since the Settings UI last took them.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct TrackedGamesChange {
+pub(crate) struct TrackedGamesChange {
     /// The executables of the windows picked whose executable was readable.
     pub picked: Vec<std::path::PathBuf>,
     /// Whether at least one pick's executable could not be read.
     pub unreadable: bool,
 }
 
+/// What the child has received but not consumed yet.
 struct Inbox {
     rx: Receiver<ParentMsg>,
     /// The latest unconsumed [`ParentMsg::CursorEnabled`].
@@ -479,7 +479,8 @@ impl ChildLink {
     }
 
     /// `Some` when the tray process reported changed tracked games since the last
-    /// call, carrying the executables of the windows picked meanwhile (if known).
+    /// call, carrying the executables of the windows picked meanwhile (if known)
+    /// and whether any pick's executable could not be read (`unreadable`).
     pub fn take_tracked_games_changed(&self) -> Option<TrackedGamesChange> {
         let mut inbox = self.lock_inbox();
         while let Ok(msg) = inbox.rx.try_recv() {
