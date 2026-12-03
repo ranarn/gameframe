@@ -275,36 +275,35 @@ fn merge_tracked_games(
 /// later Apply writes nothing for it and Close leaves it alone, and neither
 /// duplicates nor drops it.
 ///
-/// An empty `picked` means the tray could not read the picked window's
-/// executable (`TrackedGamesChanged { picked: None }`), so which game was
+/// `unreadable` means the tray could not read at least one picked window's
+/// executable (`TrackedGamesChanged { picked: None }`), so which game that pick
 /// re-tracked is unknown: any removed game whose on-disk entry differs from the
-/// baseline's is taken to be that one and re-added the same way. Known
-/// trade-off: an unrelated on-disk change to a removed game (an external config
-/// edit) resurrects it too, and a re-track that leaves the entry identical to the
-/// baseline is not detected.
+/// baseline's is taken to be it and re-added the same way, in addition to the
+/// `picked` ones. Known trade-off: an unrelated on-disk change to a removed game
+/// (an external config edit) resurrects it too, and a re-track that leaves the
+/// entry identical to the baseline is not detected.
 pub(super) fn adopt_games_added_on_disk(
     baseline_games: &mut Vec<TrackedGame>,
     visible: &mut Vec<TrackedGame>,
     on_disk: &[TrackedGame],
     picked: &[PathBuf],
+    unreadable: bool,
 ) {
     let shown = visible.len();
     *visible = merge_tracked_games(baseline_games, std::mem::take(visible), on_disk);
     baseline_games.extend(visible[shown..].iter().cloned());
 
-    let changed_since_baseline: Vec<PathBuf>;
-    let picked = if picked.is_empty() {
-        changed_since_baseline = baseline_games
-            .iter()
-            .filter(|b| on_disk.iter().any(|d| d.exe_path == b.exe_path && d != *b))
-            .map(|b| b.exe_path.clone())
-            .collect();
-        &changed_since_baseline[..]
-    } else {
-        picked
-    };
+    let mut to_adopt: Vec<PathBuf> = picked.to_vec();
+    if unreadable {
+        to_adopt.extend(
+            baseline_games
+                .iter()
+                .filter(|b| on_disk.iter().any(|d| d.exe_path == b.exe_path && d != *b))
+                .map(|b| b.exe_path.clone()),
+        );
+    }
 
-    for exe in picked {
+    for exe in &to_adopt {
         if visible.iter().any(|g| &g.exe_path == exe) {
             continue;
         }
@@ -461,6 +460,7 @@ mod tests {
             &mut visible,
             &[game("a.exe"), game("b.exe")],
             &[],
+            false,
         );
 
         assert_eq!(visible, vec![edited_a, game("b.exe")]);
@@ -473,8 +473,8 @@ mod tests {
         let mut visible = Vec::new();
         let on_disk = [game("b.exe")];
 
-        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[]);
-        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[]);
+        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[], false);
+        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[], false);
 
         assert_eq!(visible, vec![game("b.exe")]);
         assert_eq!(baseline, vec![game("b.exe")]);
@@ -490,6 +490,7 @@ mod tests {
             &mut visible,
             &[game("a.exe"), game("b.exe")],
             &[],
+            false,
         );
 
         assert_eq!(visible, vec![game("a.exe")]);
@@ -506,6 +507,7 @@ mod tests {
             &mut visible,
             &on_disk,
             &[PathBuf::from("b.exe")],
+            false,
         );
 
         assert_eq!(visible, vec![game("a.exe"), game("b.exe")]);
@@ -522,12 +524,36 @@ mod tests {
         retracked_b.auto_apply = !retracked_b.auto_apply;
         let on_disk = vec![game("a.exe"), retracked_b];
 
-        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[]);
+        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[], true);
 
         assert_eq!(visible, on_disk);
         assert_eq!(baseline, on_disk);
         let merged = merge_tracked_games(&baseline, visible, &on_disk);
         assert_eq!(merged, on_disk);
+    }
+
+    #[test]
+    fn an_unreadable_pick_next_to_a_readable_one_still_re_adds_the_changed_removed_game() {
+        let mut baseline = vec![game("a.exe"), game("b.exe")];
+        let mut visible = vec![game("a.exe")];
+        let mut retracked_b = game("b.exe");
+        retracked_b.auto_apply = !retracked_b.auto_apply;
+        let on_disk = vec![game("a.exe"), retracked_b, game("c.exe")];
+
+        adopt_games_added_on_disk(
+            &mut baseline,
+            &mut visible,
+            &on_disk,
+            &[PathBuf::from("c.exe")],
+            true,
+        );
+
+        // `c` is new on disk so it is appended first; `b` is re-added after.
+        assert_eq!(
+            visible,
+            vec![on_disk[0].clone(), on_disk[2].clone(), on_disk[1].clone()]
+        );
+        assert!(on_disk.iter().all(|g| baseline.contains(g)));
     }
 
     #[test]
@@ -542,6 +568,7 @@ mod tests {
             &mut visible,
             &[game("a.exe")],
             &[PathBuf::from("a.exe")],
+            false,
         );
 
         assert_eq!(visible, vec![edited_a]);
@@ -552,7 +579,7 @@ mod tests {
         let mut baseline = vec![game("a.exe")];
         let mut visible = vec![game("a.exe")];
         let on_disk = vec![game("a.exe"), game("b.exe")];
-        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[]);
+        adopt_games_added_on_disk(&mut baseline, &mut visible, &on_disk, &[], false);
         let mut edited_a = visible[0].clone();
         edited_a.game_cursor = !edited_a.game_cursor;
         visible[0] = edited_a.clone();

@@ -252,6 +252,15 @@ pub fn decode_line<T: DeserializeOwned>(line: &str) -> Option<T> {
 }
 
 /// What the child has received but not consumed yet.
+/// The tracked-games changes reported since the Settings UI last took them.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TrackedGamesChange {
+    /// The executables of the windows picked whose executable was readable.
+    pub picked: Vec<std::path::PathBuf>,
+    /// Whether at least one pick's executable could not be read.
+    pub unreadable: bool,
+}
+
 struct Inbox {
     rx: Receiver<ParentMsg>,
     /// The latest unconsumed [`ParentMsg::CursorEnabled`].
@@ -266,7 +275,7 @@ struct Inbox {
     /// The last context reported, so only changes are sent.
     last_context: Option<TickContext>,
     /// A [`ParentMsg::TrackedGamesChanged`] not taken yet.
-    tracked_games_changed: Option<Vec<std::path::PathBuf>>,
+    tracked_games_changed: Option<TrackedGamesChange>,
     /// The latest [`ParentMsg::HotkeyReports`] not taken yet.
     hotkey_reports: Option<Vec<BindingReport>>,
 }
@@ -296,9 +305,13 @@ impl Inbox {
             ParentMsg::CursorEnabled(enabled) => self.cursor_enabled = Some(enabled),
             ParentMsg::HotkeyReports(reports) => self.hotkey_reports = Some(reports),
             ParentMsg::TrackedGamesChanged { picked } => {
-                self.tracked_games_changed
-                    .get_or_insert_with(Vec::new)
-                    .extend(picked);
+                let change = self
+                    .tracked_games_changed
+                    .get_or_insert_with(Default::default);
+                match picked {
+                    Some(exe) => change.picked.push(exe),
+                    None => change.unreadable = true,
+                }
             }
             ParentMsg::Install { request, progress } => {
                 self.file_install(request, progress, Instant::now());
@@ -467,7 +480,7 @@ impl ChildLink {
 
     /// `Some` when the tray process reported changed tracked games since the last
     /// call, carrying the executables of the windows picked meanwhile (if known).
-    pub fn take_tracked_games_changed(&self) -> Option<Vec<std::path::PathBuf>> {
+    pub fn take_tracked_games_changed(&self) -> Option<TrackedGamesChange> {
         let mut inbox = self.lock_inbox();
         while let Ok(msg) = inbox.rx.try_recv() {
             inbox.file(msg);
@@ -549,7 +562,7 @@ pub fn request_apply_to_window(window: isize) {
 }
 
 /// See [`ChildLink::take_tracked_games_changed`] (always `None` without a link).
-pub fn take_tracked_games_changed() -> Option<Vec<std::path::PathBuf>> {
+pub fn take_tracked_games_changed() -> Option<TrackedGamesChange> {
     link().and_then(ChildLink::take_tracked_games_changed)
 }
 
@@ -741,7 +754,31 @@ mod tests {
         let (_tx, rx) = std::sync::mpsc::channel();
         let mut inbox = Inbox::new(rx);
         inbox.file(ParentMsg::TrackedGamesChanged { picked: None });
-        assert_eq!(inbox.tracked_games_changed, Some(Vec::new()));
+        assert_eq!(
+            inbox.tracked_games_changed,
+            Some(TrackedGamesChange {
+                picked: Vec::new(),
+                unreadable: true
+            })
+        );
+    }
+
+    #[test]
+    fn an_unreadable_pick_is_remembered_when_a_readable_one_follows() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut inbox = Inbox::new(rx);
+        inbox.file(ParentMsg::TrackedGamesChanged { picked: None });
+        inbox.file(ParentMsg::TrackedGamesChanged {
+            picked: Some("a.exe".into()),
+        });
+        assert_eq!(
+            inbox.tracked_games_changed.take(),
+            Some(TrackedGamesChange {
+                picked: vec!["a.exe".into()],
+                unreadable: true
+            })
+        );
+        assert_eq!(inbox.tracked_games_changed, None, "taking clears both");
     }
 
     #[test]
