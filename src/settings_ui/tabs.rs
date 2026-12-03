@@ -162,9 +162,10 @@ impl SettingsApp<'_> {
         if self.state.missing_taskbar_hotkey_warning() {
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(
-                        "No hotkey set for Toggle taskbar auto-hide \u{2014} set one so you can always bring the taskbar back",
-                    )
+                    egui::RichText::new(concat!(
+                        "No hotkey set for Toggle taskbar auto-hide \u{2014} ",
+                        "set one so you can always bring the taskbar back",
+                    ))
                     .color(ui.visuals().warn_fg_color),
                 )
                 .wrap(),
