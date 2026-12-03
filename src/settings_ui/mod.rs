@@ -169,13 +169,14 @@ impl SettingsApp<'_> {
     /// Adds the games tracked on disk since Settings opened to the table (see
     /// [`save::adopt_games_added_on_disk`]). A failed read is logged; the table
     /// stays as it is.
-    fn refresh_tracked_games(&mut self, picked: &[std::path::PathBuf]) {
+    fn refresh_tracked_games(&mut self, picked: &[std::path::PathBuf], unreadable: bool) {
         match crate::profile_store::load(&self.config_dir) {
             Ok(on_disk) => save::adopt_games_added_on_disk(
                 &mut self.baseline.borrow_mut().config.tracked_games,
                 &mut self.state.tracked_games,
                 &on_disk.tracked_games,
                 picked,
+                unreadable,
             ),
             Err(e) => log!("couldn't refresh the tracked games: {e}"),
         }
@@ -241,8 +242,8 @@ impl eframe::App for SettingsApp<'_> {
 
         // The tray process handled a window picked in the Games tab: show the
         // game it tracked without closing Settings.
-        if let Some(picked) = crate::settings_link::take_tracked_games_changed() {
-            self.refresh_tracked_games(&picked);
+        if let Some(change) = crate::settings_link::take_tracked_games_changed() {
+            self.refresh_tracked_games(&change.picked, change.unreadable);
         }
 
         // A Quit (installer/updater) closes Settings as Cancel does. Polled
