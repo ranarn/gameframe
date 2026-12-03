@@ -209,7 +209,7 @@ pub fn run_zone_editor_overlay(
                 hide_choice: choice_for_app,
                 taskbar_hotkey: taskbar_hotkey.to_string(),
                 monitor: monitor_geometry,
-                bounds,
+                placement: OverlayPlacement::new(bounds),
                 on_tick,
             };
             app.strip_frame();
@@ -255,6 +255,110 @@ fn overlay_bounds(
     work_area: impl FnOnce() -> MonitorGeometry,
 ) -> MonitorGeometry {
     if hide_taskbar { monitor } else { work_area() }
+}
+
+/// Frames to wait for a requested move to show up before giving up.
+const MAX_PENDING_FRAMES: u32 = 30;
+/// Pixels the reported origin may differ from the requested one and still
+/// count as arrived: points/pixels rounding at fractional DPI scales.
+const ORIGIN_TOLERANCE_PX: i32 = 1;
+
+/// Where the overlay window really is versus where it was last told to go.
+/// Position and size go out as two viewport commands that take effect a frame
+/// later, so pointer math must use `shown` (what the viewport reports), not
+/// `requested`, or the pointer is offset for one frame after a resize. Only
+/// the origin matters for pointer math, so only it is tracked.
+///
+/// A move that never lands on the requested origin (OS clamping, rounding,
+/// outer vs inner origin) is not retried: after `MAX_PENDING_FRAMES` the
+/// reported origin is accepted as final, so frames stop being forced. Pointer
+/// math keeps using that real origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OverlayPlacement {
+    shown: Point,
+    requested: MonitorGeometry,
+    waited: u32,
+}
+
+impl OverlayPlacement {
+    /// A window created at `bounds`, so it is already where it was asked to be.
+    fn new(bounds: MonitorGeometry) -> Self {
+        Self {
+            shown: Point {
+                x: bounds.x,
+                y: bounds.y,
+            },
+            requested: bounds,
+            waited: 0,
+        }
+    }
+
+    fn requested_origin(&self) -> Point {
+        Point {
+            x: self.requested.x,
+            y: self.requested.y,
+        }
+    }
+
+    /// Records a move request for `want`. `true` when commands must be sent
+    /// (it differs from the last request); `shown` does not change.
+    fn request(&mut self, want: MonitorGeometry) -> bool {
+        if want == self.requested {
+            return false;
+        }
+        self.requested = want;
+        self.waited = 0;
+        true
+    }
+
+    fn at_requested_origin(&self) -> bool {
+        let want = self.requested_origin();
+        (self.shown.x - want.x).abs() <= ORIGIN_TOLERANCE_PX
+            && (self.shown.y - want.y).abs() <= ORIGIN_TOLERANCE_PX
+    }
+
+    /// Whether frames must keep coming: the window is not yet at the
+    /// requested origin (within tolerance) and the wait cap has not run out.
+    fn move_pending(&self) -> bool {
+        !self.at_requested_origin() && self.waited < MAX_PENDING_FRAMES
+    }
+
+    /// Adopts the window's reported outer origin, in screen pixels. When the
+    /// viewport reports none, falls back to the requested origin; that brings
+    /// the one-frame offset back on platforms that cannot report it (an
+    /// accepted trade-off).
+    fn observe(&mut self, origin: Option<Point>) {
+        self.shown = origin.unwrap_or_else(|| self.requested_origin());
+        if !self.at_requested_origin() {
+            self.waited = self.waited.saturating_add(1);
+        }
+    }
+
+    /// One frame of placement bookkeeping: adopts the reported origin, then
+    /// records the request for `want`. The result says what the caller must do
+    /// with the viewport.
+    ///
+    /// After the wait cap gives up nothing forces a repaint, so a late
+    /// arrival of the window is adopted only when the next frame runs (the
+    /// next input event); pointer math may use a stale `shown` until then.
+    fn sync(&mut self, want: MonitorGeometry, origin: Option<Point>) -> PlacementSync {
+        self.observe(origin);
+        let waiting = self.move_pending();
+        let send_commands = self.request(want);
+        PlacementSync {
+            repaint: waiting || send_commands,
+            send_commands,
+        }
+    }
+}
+
+/// What `OverlayPlacement::sync` asks of the viewport this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PlacementSync {
+    /// Another frame is needed: a move was just requested or is still landing.
+    repaint: bool,
+    /// Send the position and size commands.
+    send_commands: bool,
 }
 
 /// Whether the taskbar is out of the way, so the overlay may cover the full
@@ -312,7 +416,7 @@ fn apply_choice(
 /// `zone` (screen pixels) relative to the overlay's top-left corner `origin`,
 /// which moves when the overlay switches between the monitor and the work
 /// area.
-fn zone_in_overlay(zone: &Zone, origin: MonitorGeometry) -> Zone {
+fn zone_in_overlay(zone: &Zone, origin: Point) -> Zone {
     Zone {
         x: zone.x - origin.x,
         y: zone.y - origin.y,
@@ -466,8 +570,8 @@ struct OverlayApp<'a> {
     taskbar_hotkey: String,
     /// The full primary monitor, in screen pixels.
     monitor: MonitorGeometry,
-    /// What the overlay window currently covers, in screen pixels.
-    bounds: MonitorGeometry,
+    /// Where the overlay window is, as the viewport reports it.
+    placement: OverlayPlacement,
 }
 
 impl eframe::App for OverlayApp<'_> {
@@ -537,10 +641,20 @@ impl OverlayApp<'_> {
     fn sync_bounds(&mut self, ctx: &egui::Context) {
         let hide = overlay_hides_taskbar(&self.taskbar.borrow(), self.hide_choice.get());
         let want = overlay_bounds(hide, self.monitor, win32::primary_work_area);
-        if want == self.bounds {
+        let scale = scale_of(ctx);
+        let outer = ctx.input(|i| i.viewport().outer_rect);
+        // The move lands a frame or more later; keep frames coming until it
+        // is observed, without waiting for input.
+        let step = self.placement.sync(
+            want,
+            outer.map(|r| point_from_points(r.min.x, r.min.y, scale)),
+        );
+        if step.repaint {
+            ctx.request_repaint();
+        }
+        if !step.send_commands {
             return;
         }
-        let scale = scale_of(ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
             pixels_to_points(want.x, scale),
             pixels_to_points(want.y, scale),
@@ -549,15 +663,20 @@ impl OverlayApp<'_> {
             pixels_to_points(want.width, scale),
             pixels_to_points(want.height, scale),
         )));
-        self.bounds = want;
+    }
+
+    /// The overlay window's top-left corner, in screen pixels.
+    fn origin(&self) -> Point {
+        self.placement.shown
     }
 
     /// A pointer position in the overlay (points) as a screen-pixel point.
     fn screen_point(&self, pos: egui::Pos2, scale: f32) -> Point {
         let p = point_from_points(pos.x, pos.y, scale);
+        let origin = self.origin();
         Point {
-            x: p.x + self.bounds.x,
-            y: p.y + self.bounds.y,
+            x: p.x + origin.x,
+            y: p.y + origin.y,
         }
     }
 
@@ -588,7 +707,7 @@ impl OverlayApp<'_> {
         | EditorState::Resizing { live: zone, .. }
         | EditorState::Moving { live: zone, .. } = &self.state.editor
         {
-            let local = zone_in_overlay(zone, self.bounds);
+            let local = zone_in_overlay(zone, self.origin());
             for handle in Handle::ALL {
                 let center = handle_center(&local, handle, scale);
                 let color = egui::Color32::from_rgb(80, 200, 255);
@@ -610,7 +729,7 @@ impl OverlayApp<'_> {
     fn live_rect(&self, scale: f32) -> Option<egui::Rect> {
         self.state
             .live_zone()
-            .map(|zone| rect_from_zone(&zone_in_overlay(&zone, self.bounds), scale))
+            .map(|zone| rect_from_zone(&zone_in_overlay(&zone, self.origin()), scale))
     }
 
     /// Whole-screen drag capture for the initial corner-to-corner draw
@@ -1043,10 +1162,124 @@ mod editor_ui_tests {
         assert_eq!(overlay_bounds(false, MONITOR, || WORK_AREA), WORK_AREA);
     }
 
+    const WORK_AREA_RIGHT: MonitorGeometry = MonitorGeometry {
+        x: 48,
+        y: 0,
+        width: 1872,
+        height: 1080,
+    };
+
+    #[test]
+    fn shown_origin_stays_until_the_window_reports_its_new_position() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        let before = p.shown;
+
+        assert!(p.request(WORK_AREA_RIGHT));
+        assert_eq!(
+            p.shown, before,
+            "requesting a move must not move the origin"
+        );
+
+        p.observe(Some(Point { x: 48, y: 0 }));
+        assert_eq!(p.shown, Point { x: 48, y: 0 });
+    }
+
+    #[test]
+    fn an_unreported_position_falls_back_to_the_requested_origin() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(p.request(WORK_AREA_RIGHT));
+        p.observe(None);
+        assert_eq!(p.shown, Point { x: 48, y: 0 });
+    }
+
+    #[test]
+    fn a_repeated_request_sends_no_new_commands() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(!p.request(MONITOR));
+        assert!(p.request(WORK_AREA_RIGHT));
+        assert!(!p.request(WORK_AREA_RIGHT));
+    }
+
+    #[test]
+    fn a_move_stays_pending_until_the_window_reaches_the_requested_origin() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(!p.move_pending());
+
+        assert!(p.request(WORK_AREA_RIGHT));
+        assert!(p.move_pending());
+
+        p.observe(Some(Point { x: 0, y: 0 }));
+        assert!(p.move_pending(), "old position re-read: still pending");
+
+        p.observe(Some(Point { x: 48, y: 0 }));
+        assert!(!p.move_pending());
+    }
+
+    #[test]
+    fn a_move_that_never_lands_stops_forcing_frames_and_keeps_the_real_origin() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(p.request(WORK_AREA_RIGHT));
+        let clamped = Point { x: 40, y: 0 };
+        for _ in 0..MAX_PENDING_FRAMES {
+            assert!(p.move_pending());
+            p.observe(Some(clamped));
+        }
+        assert!(!p.move_pending());
+        assert_eq!(p.shown, clamped);
+    }
+
+    #[test]
+    fn a_new_request_restores_the_repaint_budget_after_a_give_up() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(p.request(WORK_AREA_RIGHT));
+        for _ in 0..MAX_PENDING_FRAMES {
+            p.observe(Some(Point { x: 0, y: 0 }));
+        }
+        assert!(!p.move_pending());
+
+        assert!(p.request(MONITOR_LEFT_BAR));
+        assert!(p.move_pending(), "a new move gets a fresh budget");
+    }
+
+    const MONITOR_LEFT_BAR: MonitorGeometry = MonitorGeometry {
+        x: 96,
+        y: 0,
+        width: 1824,
+        height: 1080,
+    };
+
+    #[test]
+    fn sync_sends_commands_and_repaints_once_then_repaints_until_observed() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        let origin_0 = Some(Point { x: 0, y: 0 });
+
+        let idle = p.sync(MONITOR, origin_0);
+        assert_eq!((idle.repaint, idle.send_commands), (false, false));
+
+        let first = p.sync(WORK_AREA_RIGHT, origin_0);
+        assert!(first.send_commands && first.repaint);
+        assert_eq!(p.shown, Point { x: 0, y: 0 }, "offsets use the real origin");
+
+        let waiting = p.sync(WORK_AREA_RIGHT, origin_0);
+        assert!(!waiting.send_commands && waiting.repaint);
+
+        let landed = p.sync(WORK_AREA_RIGHT, Some(Point { x: 48, y: 0 }));
+        assert_eq!((landed.repaint, landed.send_commands), (false, false));
+        assert_eq!(p.shown, Point { x: 48, y: 0 });
+    }
+
+    #[test]
+    fn a_one_pixel_rounding_difference_counts_as_arrived() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(p.request(WORK_AREA_RIGHT));
+        p.observe(Some(Point { x: 47, y: 0 }));
+        assert!(!p.move_pending());
+    }
+
     #[test]
     fn zone_keeps_its_screen_position_when_the_overlay_origin_moves() {
         // A taskbar on the left: the work area starts 48 px in.
-        let origin = MonitorGeometry { x: 48, ..MONITOR };
+        let origin = Point { x: 48, y: 0 };
         let zone = Zone {
             x: 100,
             y: 20,
@@ -1056,7 +1289,7 @@ mod editor_ui_tests {
         let local = zone_in_overlay(&zone, origin);
         assert_eq!((local.x, local.y), (52, 20));
         assert_eq!((local.width, local.height), (300, 200));
-        assert_eq!(zone_in_overlay(&zone, MONITOR), zone);
+        assert_eq!(zone_in_overlay(&zone, Point { x: 0, y: 0 }), zone);
     }
 
     #[test]
