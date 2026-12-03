@@ -221,9 +221,6 @@ impl SettingsApp<'_> {
 mod tests {
     use super::*;
     use crate::profile_store::{Config, TrackedGame};
-    use crate::settings_ui::SettingsState;
-    use std::cell::RefCell;
-    use std::rc::Rc;
 
     const LONG_NAME: &str = "An Extremely Long Game Title That Cannot Possibly Fit In The Name Column Of A Narrow Window";
 
@@ -285,31 +282,7 @@ mod tests {
                 ));
         }
         let mut on_tick = |_: crate::settings_ui::TickContext| None;
-        let mut app = SettingsApp {
-            on_tick: &mut on_tick,
-            config_dir: std::path::PathBuf::new(),
-            state: SettingsState::from_config(&config),
-            monitor: crate::settings_ui::MonitorGeometry {
-                x: 0,
-                y: 0,
-                width: 1920,
-                height: 1080,
-            },
-            exit: Rc::new(RefCell::new(None)),
-            baseline: Rc::new(RefCell::new(crate::settings_ui::save::Baseline {
-                config: config.clone(),
-                start_with_windows: false,
-            })),
-            applied_note: false,
-            apply_error: None,
-            pending_status_messages: Vec::new(),
-            keyboard_hook: None,
-            cursor_previews: None,
-            update_check: crate::settings_ui::UpdateCheck::Idle,
-            update_install: crate::settings_ui::UpdateInstall::Idle,
-            exe_icons: Default::default(),
-            window_chooser: Default::default(),
-        };
+        let mut app = SettingsApp::for_test(std::path::Path::new(""), &config, &mut on_tick);
         let ctx = egui::Context::default();
         let mut output: Option<egui::FullOutput> = None;
         let mut content_right = 0.0;

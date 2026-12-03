@@ -362,34 +362,51 @@ pub(crate) fn service_settings(
     let Some(process) = settings.as_mut() else {
         return SettingsService::default();
     };
-    let polled = process.poll();
-    let mut games_changed = false;
-    let refresh = track_refresh(&mut process.refreshed, &polled.messages, polled.exited);
-    for msg in polled.messages {
-        let reply = react_to_child_message(
+    let (service, exited) = service_process(process, |msg, context, games_changed| {
+        react_to_child_message(
             msg,
             &mut TrayEffects {
                 tray,
                 config_dir,
-                context: &mut process.context,
+                context,
                 offered_update,
-                games_changed: &mut games_changed,
+                games_changed,
             },
-        );
-        if let Some(reply) = reply {
+        )
+    });
+    if exited {
+        *settings = None;
+    }
+    service
+}
+
+/// One service pass over `process`: hands each message to `react` (with the
+/// process's context and the `games_changed` flag) and sends back its answer.
+/// Returns what the pass found and whether the child has exited. Split from
+/// [`service_settings`] so the wiring of [`track_refresh`] is testable without
+/// a `Tray`.
+fn service_process<C: ProcessHandle>(
+    process: &mut SettingsProcess<C>,
+    mut react: impl FnMut(ChildMsg, &mut TickContext, &mut bool) -> Option<ParentMsg>,
+) -> (SettingsService, bool) {
+    let polled = process.poll();
+    let mut games_changed = false;
+    let refresh = track_refresh(&mut process.refreshed, &polled.messages, polled.exited);
+    for msg in polled.messages {
+        if let Some(reply) = react(msg, &mut process.context, &mut games_changed) {
             process.send(&reply);
         }
     }
-    if polled.exited {
-        *settings = None;
-        if polled.exit_code != Some(0) {
-            log!("the Settings process ended with {:?}", polled.exit_code);
-        }
+    if polled.exited && polled.exit_code != Some(0) {
+        log!("the Settings process ended with {:?}", polled.exit_code);
     }
-    SettingsService {
-        refresh,
-        games_changed,
-    }
+    (
+        SettingsService {
+            refresh,
+            games_changed,
+        },
+        polled.exited,
+    )
 }
 
 /// What [`service_settings`] found.
@@ -945,8 +962,11 @@ mod tests {
 
     /// One service pass over `rig`'s process: whether the tray refreshes.
     fn pass(rig: &mut Rig) -> bool {
-        let polled = rig.process.poll();
-        track_refresh(&mut rig.process.refreshed, &polled.messages, polled.exited)
+        service_process(&mut rig.process, |msg, _, _| {
+            react_to_child_message(msg, &mut FakeEffects::default())
+        })
+        .0
+        .refresh
     }
 
     fn tell(rig: &Rig, msg: ChildMsg) {

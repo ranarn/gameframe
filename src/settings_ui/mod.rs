@@ -336,26 +336,14 @@ impl eframe::App for SettingsApp<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_errors_map_to_distinct_plain_language_notices() {
-        let save = SettingsUiError::Config(ProfileStoreError::Io(std::io::Error::other("disk")));
-        let autostart =
-            SettingsUiError::Autostart(AutostartError::CurrentExe(std::io::Error::other("exe")));
-
-        assert!(save.notice().contains("settings file"));
-        assert!(autostart.notice().contains("Start with Windows"));
-        assert_ne!(save.notice(), autostart.notice());
-    }
-
-    /// A `SettingsApp` over `config` persisted in `dir`, as Settings opens it.
-    fn app_over<'a>(
+impl<'a> SettingsApp<'a> {
+    /// A `SettingsApp` over `config` persisted in `dir`, with every other field
+    /// at its freshly-opened value, so a new field is added here once.
+    fn for_test(
         dir: &std::path::Path,
         config: &crate::profile_store::Config,
         on_tick: &'a mut dyn FnMut(TickContext) -> Option<bool>,
-    ) -> SettingsApp<'a> {
+    ) -> Self {
         SettingsApp {
             on_tick,
             config_dir: dir.to_path_buf(),
@@ -381,6 +369,31 @@ mod tests {
             exe_icons: Default::default(),
             window_chooser: Default::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_errors_map_to_distinct_plain_language_notices() {
+        let save = SettingsUiError::Config(ProfileStoreError::Io(std::io::Error::other("disk")));
+        let autostart =
+            SettingsUiError::Autostart(AutostartError::CurrentExe(std::io::Error::other("exe")));
+
+        assert!(save.notice().contains("settings file"));
+        assert!(autostart.notice().contains("Start with Windows"));
+        assert_ne!(save.notice(), autostart.notice());
+    }
+
+    /// A `SettingsApp` over `config` persisted in `dir`, as Settings opens it.
+    fn app_over<'a>(
+        dir: &std::path::Path,
+        config: &crate::profile_store::Config,
+        on_tick: &'a mut dyn FnMut(TickContext) -> Option<bool>,
+    ) -> SettingsApp<'a> {
+        SettingsApp::for_test(dir, config, on_tick)
     }
 
     #[test]
