@@ -3,7 +3,7 @@
 //! the session.
 
 use crate::cursor_style::Bitmap;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -23,9 +23,10 @@ struct Worker {
 /// retried (or re-read from disk) on later frames.
 #[derive(Default)]
 pub(super) struct ExeIcons {
-    /// `None` value: extraction failed (or is still in flight -- see `requested`).
+    /// `None` value: extraction failed. A path still being extracted is only in
+    /// `requested`.
     textures: HashMap<PathBuf, Option<egui::TextureHandle>>,
-    requested: std::collections::HashSet<PathBuf>,
+    requested: HashSet<PathBuf>,
     worker: Option<Worker>,
 }
 
