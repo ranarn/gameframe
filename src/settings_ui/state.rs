@@ -7,6 +7,7 @@ use crate::profile_store::{
     Config, CursorSettings, HotkeyBindings, TaskbarHideMode, TrackedGame, UpdateMode, Zone,
 };
 use crate::taskbar::taskbar_hotkey_warning;
+use crate::zone_overlay::ZoneEditorResult;
 
 /// The editable state backing the Settings window: the single optional
 /// [`Zone`], the three hotkey binding strings (empty = unbound) and the other
@@ -252,7 +253,7 @@ impl SettingsState {
 
     /// Folds a saved zone-editor session in: the Zone and the "Hide taskbar
     /// when the Zone is applied" checkbox take the values the editor saved.
-    pub fn apply_editor_result(&mut self, result: crate::zone_overlay::ZoneEditorResult) {
+    pub fn apply_editor_result(&mut self, result: ZoneEditorResult) {
         self.set_zone(result.zone);
         self.hide_taskbar_on_apply = result.hide_taskbar_on_apply;
     }

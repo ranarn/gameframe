@@ -209,7 +209,7 @@ pub fn run_zone_editor_overlay(
                 hide_choice: choice_for_app,
                 taskbar_hotkey: taskbar_hotkey.to_string(),
                 monitor: monitor_geometry,
-                bounds,
+                placement: OverlayPlacement::new(bounds),
                 on_tick,
             };
             app.strip_frame();
@@ -255,6 +255,45 @@ fn overlay_bounds(
     work_area: impl FnOnce() -> MonitorGeometry,
 ) -> MonitorGeometry {
     if hide_taskbar { monitor } else { work_area() }
+}
+
+/// Where the overlay window really is versus where it was last told to go.
+/// Position and size go out as two viewport commands that take effect a frame
+/// later, so pointer math must use `shown` (what the viewport reports), not
+/// `requested`, or the pointer is offset for one frame after a resize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OverlayPlacement {
+    shown: MonitorGeometry,
+    requested: MonitorGeometry,
+}
+
+impl OverlayPlacement {
+    /// A window created at `bounds`, so it is already where it was asked to be.
+    fn new(bounds: MonitorGeometry) -> Self {
+        Self {
+            shown: bounds,
+            requested: bounds,
+        }
+    }
+
+    /// Records a move request for `want`. `true` when commands must be sent
+    /// (it differs from the last request); `shown` does not change.
+    fn request(&mut self, want: MonitorGeometry) -> bool {
+        if want == self.requested {
+            return false;
+        }
+        self.requested = want;
+        true
+    }
+
+    /// Adopts the window's reported outer origin, in screen pixels; `None`
+    /// (not reported yet) keeps the previous one.
+    fn observe(&mut self, origin: Option<(i32, i32)>) {
+        if let Some((x, y)) = origin {
+            self.shown.x = x;
+            self.shown.y = y;
+        }
+    }
 }
 
 /// Whether the taskbar is out of the way, so the overlay may cover the full
@@ -466,8 +505,8 @@ struct OverlayApp<'a> {
     taskbar_hotkey: String,
     /// The full primary monitor, in screen pixels.
     monitor: MonitorGeometry,
-    /// What the overlay window currently covers, in screen pixels.
-    bounds: MonitorGeometry,
+    /// Where the overlay window is, as the viewport reports it.
+    placement: OverlayPlacement,
 }
 
 impl eframe::App for OverlayApp<'_> {
@@ -537,10 +576,15 @@ impl OverlayApp<'_> {
     fn sync_bounds(&mut self, ctx: &egui::Context) {
         let hide = overlay_hides_taskbar(&self.taskbar.borrow(), self.hide_choice.get());
         let want = overlay_bounds(hide, self.monitor, win32::primary_work_area);
-        if want == self.bounds {
+        let scale = scale_of(ctx);
+        let outer = ctx.input(|i| i.viewport().outer_rect);
+        self.placement.observe(outer.map(|r| {
+            let p = point_from_points(r.min.x, r.min.y, scale);
+            (p.x, p.y)
+        }));
+        if !self.placement.request(want) {
             return;
         }
-        let scale = scale_of(ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
             pixels_to_points(want.x, scale),
             pixels_to_points(want.y, scale),
@@ -549,15 +593,19 @@ impl OverlayApp<'_> {
             pixels_to_points(want.width, scale),
             pixels_to_points(want.height, scale),
         )));
-        self.bounds = want;
+    }
+
+    /// What the overlay window currently covers, in screen pixels.
+    fn bounds(&self) -> MonitorGeometry {
+        self.placement.shown
     }
 
     /// A pointer position in the overlay (points) as a screen-pixel point.
     fn screen_point(&self, pos: egui::Pos2, scale: f32) -> Point {
         let p = point_from_points(pos.x, pos.y, scale);
         Point {
-            x: p.x + self.bounds.x,
-            y: p.y + self.bounds.y,
+            x: p.x + self.bounds().x,
+            y: p.y + self.bounds().y,
         }
     }
 
@@ -588,7 +636,7 @@ impl OverlayApp<'_> {
         | EditorState::Resizing { live: zone, .. }
         | EditorState::Moving { live: zone, .. } = &self.state.editor
         {
-            let local = zone_in_overlay(zone, self.bounds);
+            let local = zone_in_overlay(zone, self.bounds());
             for handle in Handle::ALL {
                 let center = handle_center(&local, handle, scale);
                 let color = egui::Color32::from_rgb(80, 200, 255);
@@ -610,7 +658,7 @@ impl OverlayApp<'_> {
     fn live_rect(&self, scale: f32) -> Option<egui::Rect> {
         self.state
             .live_zone()
-            .map(|zone| rect_from_zone(&zone_in_overlay(&zone, self.bounds), scale))
+            .map(|zone| rect_from_zone(&zone_in_overlay(&zone, self.bounds()), scale))
     }
 
     /// Whole-screen drag capture for the initial corner-to-corner draw
@@ -1042,6 +1090,38 @@ mod editor_ui_tests {
         assert_eq!(overlay_bounds(true, MONITOR, || WORK_AREA), MONITOR);
         assert_eq!(overlay_bounds(false, MONITOR, || WORK_AREA), WORK_AREA);
     }
+
+    #[test]
+    fn shown_bounds_stay_until_the_window_reports_its_new_position() {
+        let mut p = OverlayPlacement::new(MONITOR);
+
+        assert!(p.request(WORK_AREA_RIGHT));
+        assert_eq!(
+            p.shown, MONITOR,
+            "requesting a move must not move the origin"
+        );
+
+        p.observe(None);
+        assert_eq!(p.shown, MONITOR);
+
+        p.observe(Some((48, 0)));
+        assert_eq!((p.shown.x, p.shown.y), (48, 0));
+    }
+
+    #[test]
+    fn a_repeated_request_sends_no_new_commands() {
+        let mut p = OverlayPlacement::new(MONITOR);
+        assert!(!p.request(MONITOR));
+        assert!(p.request(WORK_AREA_RIGHT));
+        assert!(!p.request(WORK_AREA_RIGHT));
+    }
+
+    const WORK_AREA_RIGHT: MonitorGeometry = MonitorGeometry {
+        x: 48,
+        y: 0,
+        width: 1872,
+        height: 1080,
+    };
 
     #[test]
     fn zone_keeps_its_screen_position_when_the_overlay_origin_moves() {

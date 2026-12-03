@@ -87,7 +87,7 @@ pub(crate) fn persist_editor_result(
 }
 
 /// Persists whatever the zone editor returned: a Save (Some) is written with
-/// [persist_editor_result] and handed back so the caller can adopt it; a
+/// [`persist_editor_result`] and handed back so the caller can adopt it; a
 /// Cancel or close (None) writes nothing. The one place that decides whether
 /// the editor's outcome touches the config, shared by the Settings and
 /// first-run paths.
