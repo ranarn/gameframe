@@ -344,7 +344,7 @@ pub fn window_has_drifted(hwnd: HWND, target: Region) -> Result<bool, Win32Error
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        WS_MAXIMIZE, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+        WS_CLIPSIBLINGS, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
     };
 
     #[test]
@@ -359,7 +359,7 @@ mod tests {
 
     // Regression: Last Epoch re-created its caption and resized itself after an
     // in-game settings change (rect 1660,0,3460x1440 -> 632,0,3856x1479, style
-    // 0x14000000 -> 0x14CF0000) and GameFrame never re-applied.
+    // WS_VISIBLE | WS_CLIPSIBLINGS -> that plus WS_OVERLAPPEDWINDOW) and GameFrame never re-applied.
     #[test]
     fn window_drifted_detects_the_last_epoch_settings_change() {
         let target = Region {
@@ -375,7 +375,11 @@ mod tests {
             height: 1479,
         };
 
-        assert!(window_drifted(drifted, 0x14CF0000, target));
+        assert!(window_drifted(
+            drifted,
+            WS_VISIBLE | WS_CLIPSIBLINGS | WS_OVERLAPPEDWINDOW,
+            target
+        ));
     }
 
     #[test]
@@ -387,7 +391,11 @@ mod tests {
             height: 100,
         };
 
-        assert!(window_drifted(target, 0x14CF0000, target));
+        assert!(window_drifted(
+            target,
+            WS_VISIBLE | WS_CLIPSIBLINGS | WS_OVERLAPPEDWINDOW,
+            target
+        ));
     }
 
     #[test]
@@ -399,7 +407,11 @@ mod tests {
             height: 1440,
         };
 
-        assert!(!window_drifted(target, 0x14000000 | WS_MINIMIZEBOX, target));
+        assert!(!window_drifted(
+            target,
+            WS_VISIBLE | WS_CLIPSIBLINGS | WS_MINIMIZEBOX,
+            target
+        ));
     }
 
     #[test]
@@ -412,8 +424,6 @@ mod tests {
 
     #[test]
     fn strip_border_style_leaves_the_maximized_state_to_sw_restore() {
-        const WS_VISIBLE: u32 = 0x10000000;
-
         assert_eq!(
             strip_border_style(WS_MAXIMIZE | WS_CAPTION | WS_VISIBLE),
             WS_MAXIMIZE | WS_VISIBLE
@@ -431,7 +441,7 @@ mod tests {
 
         assert!(!window_drifted(
             target,
-            0x14000000 | WS_MINIMIZEBOX | WS_MAXIMIZE,
+            WS_VISIBLE | WS_CLIPSIBLINGS | WS_MINIMIZEBOX | WS_MAXIMIZE,
             target
         ));
     }
@@ -512,7 +522,6 @@ mod tests {
 
     #[test]
     fn strip_border_style_leaves_unrelated_style_bits_untouched() {
-        const WS_VISIBLE: u32 = 0x10000000;
         let style = WS_CAPTION | WS_VISIBLE;
 
         let stripped = strip_border_style(style);
