@@ -336,6 +336,43 @@ impl eframe::App for SettingsApp<'_> {
 }
 
 #[cfg(test)]
+impl<'a> SettingsApp<'a> {
+    /// A `SettingsApp` over `config` persisted in `dir`, with every other field
+    /// at its freshly-opened value, so a new field is added here once.
+    fn for_test(
+        dir: &std::path::Path,
+        config: &crate::profile_store::Config,
+        on_tick: &'a mut dyn FnMut(TickContext) -> Option<bool>,
+    ) -> Self {
+        SettingsApp {
+            on_tick,
+            config_dir: dir.to_path_buf(),
+            state: SettingsState::from_config(config),
+            monitor: MonitorGeometry {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            exit: Rc::new(RefCell::new(None)),
+            baseline: Rc::new(RefCell::new(Baseline {
+                config: config.clone(),
+                start_with_windows: false,
+            })),
+            applied_note: false,
+            apply_error: None,
+            pending_status_messages: Vec::new(),
+            keyboard_hook: None,
+            cursor_previews: None,
+            update_check: UpdateCheck::Idle,
+            update_install: UpdateInstall::Idle,
+            exe_icons: Default::default(),
+            window_chooser: Default::default(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -348,5 +385,60 @@ mod tests {
         assert!(save.notice().contains("settings file"));
         assert!(autostart.notice().contains("Start with Windows"));
         assert_ne!(save.notice(), autostart.notice());
+    }
+
+    /// A `SettingsApp` over `config` persisted in `dir`, as Settings opens it.
+    fn app_over<'a>(
+        dir: &std::path::Path,
+        config: &crate::profile_store::Config,
+        on_tick: &'a mut dyn FnMut(TickContext) -> Option<bool>,
+    ) -> SettingsApp<'a> {
+        SettingsApp::for_test(dir, config, on_tick)
+    }
+
+    #[test]
+    fn a_successful_apply_persists_shows_the_note_and_retires_the_earlier_error() {
+        let config = crate::profile_store::Config::default();
+        let tmp = tempfile::tempdir().unwrap();
+        crate::profile_store::save(tmp.path(), &config).unwrap();
+        let mut on_tick = |_: TickContext| None;
+        let mut app = app_over(tmp.path(), &config, &mut on_tick);
+        app.apply_error = Some("old failure".to_string());
+        app.pending_status_messages = vec!["old failure".to_string(), "kept".to_string()];
+        app.state.log_ui_hangs = !app.state.log_ui_hangs;
+
+        assert!(app.apply());
+
+        let on_disk = crate::profile_store::load(tmp.path()).unwrap();
+        assert_eq!(on_disk.log_ui_hangs, app.state.log_ui_hangs);
+        assert!(app.applied_note);
+        assert!(!app.edited_since_apply());
+        assert_eq!(app.apply_error, None);
+        assert_eq!(app.pending_status_messages, vec!["kept".to_string()]);
+    }
+
+    #[test]
+    fn a_failed_apply_reports_a_notice_keeps_the_edit_unapplied_and_replaces_its_own_notice() {
+        let config = crate::profile_store::Config::default();
+        let tmp = tempfile::tempdir().unwrap();
+        // A config dir that is really a file, so the write cannot succeed.
+        let not_a_dir = tmp.path().join("file");
+        std::fs::write(&not_a_dir, b"x").unwrap();
+        let mut on_tick = |_: TickContext| None;
+        let mut app = app_over(&not_a_dir, &config, &mut on_tick);
+        app.applied_note = true;
+        app.pending_status_messages = vec!["live re-apply".to_string()];
+        app.state.log_ui_hangs = !app.state.log_ui_hangs;
+
+        assert!(!app.apply());
+        assert!(!app.apply(), "a second failure replaces the first notice");
+
+        assert!(!app.applied_note);
+        assert!(app.edited_since_apply());
+        let notice = app.apply_error.clone().expect("the failure is kept");
+        assert_eq!(
+            app.pending_status_messages,
+            vec!["live re-apply".to_string(), notice]
+        );
     }
 }

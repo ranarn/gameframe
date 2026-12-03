@@ -400,8 +400,9 @@ fn run_event_loop(
             &mut state.settings,
             &mut state.offered_update,
         );
-        // Apply (window stays open) and close refresh the same things.
-        if service.applied || service.exited {
+        // Apply (window stays open) and close refresh the same things, once per
+        // change: Save and Exit's exit does not repeat its apply's refresh.
+        if service.refresh {
             settings_closed(&ctx, &mut state);
         } else if service.games_changed {
             // A window picked in Settings may have become a tracked game: it gets
