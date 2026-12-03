@@ -10,9 +10,43 @@ const AUTO_APPLY_WIDTH: f32 = 100.0;
 const GAME_CURSOR_WIDTH: f32 = 110.0;
 const REMOVE_WIDTH: f32 = 70.0;
 const ROW_SPACING: f32 = 8.0;
-/// Height of one Games row: the icon plus the old grid row spacing.
+/// Row pitch of the Games table: one icon height plus one row spacing.
 const ROW_HEIGHT: f32 = ICON_SIZE + ROW_SPACING;
 
+/// Horizontal split of one Games row.
+struct GamesColumns {
+    name: egui::Rect,
+    auto_apply: egui::Rect,
+    game_cursor: egui::Rect,
+    remove: egui::Rect,
+}
+
+/// Splits `row` into the name column and the fixed columns, which sit flush
+/// right with `spacing` between them, and a `spacing` gap before the name
+/// column's right edge. A narrow window shortens the name first (down to
+/// nothing); only then do the two checkbox columns shrink, so none starts left
+/// of the row. "Remove" always keeps its full width at the right edge.
+fn games_columns(row: egui::Rect, spacing: f32) -> GamesColumns {
+    let remove = egui::Rect::from_min_max(
+        egui::pos2((row.right() - REMOVE_WIDTH).max(row.left()), row.top()),
+        row.max,
+    );
+    let checks_full = AUTO_APPLY_WIDTH + GAME_CURSOR_WIDTH + spacing;
+    let checks_width = checks_full.min((remove.left() - spacing - row.left()).max(0.0));
+    let scale = checks_width / checks_full;
+    let checks_left = remove.left() - spacing - checks_width;
+    let auto_apply_right = checks_left + AUTO_APPLY_WIDTH * scale;
+    let cursor_left = auto_apply_right + spacing * scale;
+    let strip = |left: f32, right: f32| {
+        egui::Rect::from_min_max(egui::pos2(left, row.top()), egui::pos2(right, row.bottom()))
+    };
+    GamesColumns {
+        name: strip(row.left(), (checks_left - spacing).max(row.left())),
+        auto_apply: strip(checks_left, auto_apply_right),
+        game_cursor: strip(cursor_left, remove.left() - spacing),
+        remove,
+    }
+}
 /// Stand-in for an exe whose icon couldn't be read: a rounded outline.
 fn paint_generic_icon(ui: &egui::Ui, rect: egui::Rect) {
     let stroke = egui::Stroke::new(1.5, ui.visuals().weak_text_color());
@@ -54,19 +88,17 @@ impl SettingsApp<'_> {
 
         let mut to_remove: Option<usize> = None;
         let spacing = ui.spacing().item_spacing.x;
-        // The fixed columns sit flush right; the name column takes what is
-        // left, so a narrow window shortens the name (it truncates) instead of
-        // pushing "Remove" past the edge.
-        // Three controls, so two gaps between them.
-        let fixed_width = AUTO_APPLY_WIDTH + GAME_CURSOR_WIDTH + REMOVE_WIDTH + 2.0 * spacing;
         let row_gap = ui.spacing().item_spacing.y;
+        // The parent adds `row_gap` after each row, so the row itself is
+        // shorter and the pitch is exactly one icon plus one `ROW_SPACING`.
+        let row_height = (ROW_HEIGHT - row_gap).max(ICON_SIZE);
         let ctx = ui.ctx().clone();
         for (index, game) in self.state.tracked_games.iter_mut().enumerate() {
-            // One row is a full-width rect split into a left (icon, name) and a
-            // right (fixed columns) child, each centred vertically, so every
-            // control shares the row's centre line.
+            // One row is a full-width rect split into the name column and three
+            // fixed columns (Auto-apply, Game cursor, Remove), each centred
+            // vertically, so every control shares the row's centre line.
             let (row, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), ROW_HEIGHT),
+                egui::vec2(ui.available_width(), row_height),
                 egui::Sense::hover(),
             );
             if index % 2 == 0 {
@@ -78,19 +110,18 @@ impl SettingsApp<'_> {
                     ui.visuals().faint_bg_color,
                 );
             }
-            // The fixed columns stay flush right even in a window narrower than
-            // they are: then the name column is empty and the overflow is on
-            // the left, never past the right edge.
-            let split = row.right() - fixed_width;
-            let left =
-                egui::Rect::from_min_max(row.min, egui::pos2(split.max(row.left()), row.max.y));
-            let right = egui::Rect::from_min_max(egui::pos2(split, row.min.y), row.max);
+            let columns = games_columns(row, spacing);
+            let column_ui = |ui: &mut egui::Ui, rect: egui::Rect| {
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                child
+            };
 
-            let mut left_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(left)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
+            let mut left_ui = column_ui(ui, columns.name);
             let icon_rect = left_ui
                 .allocate_exact_size(egui::Vec2::splat(ICON_SIZE), egui::Sense::hover())
                 .0;
@@ -105,20 +136,9 @@ impl SettingsApp<'_> {
                 .add(egui::Label::new(&game.display_name).truncate())
                 .on_hover_text(game.exe_path.display().to_string());
 
-            let mut right_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(right)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            right_ui.scope(|ui| {
-                ui.set_width(AUTO_APPLY_WIDTH);
-                ui.checkbox(&mut game.auto_apply, "Auto-apply");
-            });
-            right_ui.scope(|ui| {
-                ui.set_width(GAME_CURSOR_WIDTH);
-                ui.checkbox(&mut game.game_cursor, "Game cursor");
-            });
-            if right_ui
+            column_ui(ui, columns.auto_apply).checkbox(&mut game.auto_apply, "Auto-apply");
+            column_ui(ui, columns.game_cursor).checkbox(&mut game.game_cursor, "Game cursor");
+            if column_ui(ui, columns.remove)
                 .add(egui::Button::new("Remove").min_size(egui::vec2(REMOVE_WIDTH, 0.0)))
                 .clicked()
             {
@@ -267,7 +287,7 @@ mod tests {
     /// Runs the real Games section in a window `width` points wide and returns
     /// the output of the last of a few frames, plus the right edge of the
     /// scroll area's content (the real inset the rows must stay inside).
-    fn render_games(width: f32) -> (egui::FullOutput, f32) {
+    fn render_games(width: f32) -> (egui::FullOutput, f32, f32) {
         let mut config = Config::default();
         for (name, cursor) in [
             ("Last Epoch", true),
@@ -286,6 +306,7 @@ mod tests {
         let mut app = SettingsApp::for_test(std::path::Path::new(""), &config, &mut on_tick);
         let ctx = egui::Context::default();
         let mut output: Option<egui::FullOutput> = None;
+        let mut content_left = 0.0;
         let mut content_right = 0.0;
         for _ in 0..4 {
             let input = egui::RawInput {
@@ -303,6 +324,7 @@ mod tests {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            content_left = ui.max_rect().left();
                             content_right = ui.max_rect().right();
                             app.games_section(ui);
                         });
@@ -311,20 +333,20 @@ mod tests {
         }
         let mut last = output.unwrap();
         last.textures_delta.clear();
-        (last, content_right)
+        (last, content_left, content_right)
     }
 
     #[test]
     fn remove_buttons_stay_inside_the_window_and_centred_with_their_row() {
         // 300 is narrower than the fixed columns plus the icon.
         for width in [640.0, 560.0, 300.0] {
-            let (output, content_right) = render_games(width);
+            let (output, _, content_right) = render_games(width);
             let removes = text_rects(&output, "Remove");
-            let names = [
-                text_rects(&output, "Last Epoch")[0],
-                text_rects(&output, "World of Warcraft")[0],
-                text_rects(&output, "An Extremely")[0],
-            ];
+            // In a window too narrow for any name, the names are not painted.
+            let names: Vec<_> = ["Last Epoch", "World of Warcraft", "An Extremely"]
+                .iter()
+                .filter_map(|prefix| text_rects(&output, prefix).first().copied())
+                .collect();
             let checks = text_rects(&output, "Auto-apply");
             assert_eq!(removes.len(), 3, "{width}");
             for (_, right, _) in &removes {
@@ -344,12 +366,31 @@ mod tests {
     }
 
     #[test]
+    fn no_checkbox_starts_left_of_the_name_column_in_a_narrow_window() {
+        let (output, column_left, _) = render_games(300.0);
+        let spacing = egui::Spacing::default();
+        // A checkbox label starts after the box and its gap.
+        let box_width = spacing.icon_width + spacing.icon_spacing;
+        for label in ["Auto-apply", "Game cursor"] {
+            for (left, _, _) in text_rects(&output, label) {
+                assert!(
+                    left - box_width >= column_left - 0.5,
+                    "{label} box starts at {} left of the name column at {column_left}",
+                    left - box_width
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_long_game_name_is_truncated_before_the_checkboxes() {
-        let (output, _) = render_games(560.0);
+        let (output, _, _) = render_games(560.0);
         let long = text_rects(&output, "An Extremely")[0];
         let auto_apply = text_rects(&output, "Auto-apply")[2];
+        // The checkbox label starts after the box itself, so require a gap
+        // clearly beyond that: the item spacing, not mere non-overlap.
         assert!(
-            long.1 <= auto_apply.0,
+            long.1 + 4.0 < auto_apply.0,
             "name ends at {} but the checkbox label starts at {}",
             long.1,
             auto_apply.0
@@ -358,12 +399,16 @@ mod tests {
 
     #[test]
     fn row_stripes_are_contiguous() {
-        let (output, _) = render_games(640.0);
+        let (output, _, _) = render_games(640.0);
         let faint = egui::Visuals::default().faint_bg_color;
         let stripes = stripes(&output, faint);
         assert_eq!(stripes.len(), 2, "rows 0 and 2 are striped");
         let pitch =
             text_rects(&output, "World of Warcraft")[0].2 - text_rects(&output, "Last Epoch")[0].2;
+        assert!(
+            (pitch - (ICON_SIZE + ROW_SPACING)).abs() < 0.5,
+            "row pitch {pitch}, want icon + one spacing"
+        );
         for (top, bottom) in &stripes {
             assert!(
                 (bottom - top - pitch).abs() < 0.5,
