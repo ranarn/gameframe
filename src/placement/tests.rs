@@ -53,6 +53,8 @@ struct FakeOps {
     place_result: fn() -> Result<(), Win32Error>,
     taskbar_result: fn() -> Result<(), Win32Error>,
     calls: RefCell<Vec<String>>,
+    /// The `explicit` argument of every `set_taskbar` call, in order.
+    taskbar_explicit: RefCell<Vec<bool>>,
 }
 
 impl FakeOps {
@@ -71,6 +73,7 @@ impl FakeOps {
             place_result: || Ok(()),
             taskbar_result: || Ok(()),
             calls: RefCell::new(Vec::new()),
+            taskbar_explicit: RefCell::new(Vec::new()),
         }
     }
 
@@ -172,8 +175,9 @@ impl PlacementOps for FakeOps {
         _: HWND,
         hide: bool,
         _: TaskbarHideMode,
-        _: bool,
+        explicit: bool,
     ) -> Result<(), Win32Error> {
+        self.taskbar_explicit.borrow_mut().push(explicit);
         self.note(if hide { "taskbar_hide" } else { "taskbar_show" });
         (self.taskbar_result)()
     }
@@ -204,6 +208,31 @@ fn taskbar_is_set_from_the_config_flag() {
     apply_zone_with(&ops, hwnd(), Trigger::AutoApply);
 
     assert_eq!(ops.calls().last().unwrap(), "taskbar_show");
+}
+
+#[test]
+fn each_trigger_passes_its_explicit_flag_to_set_taskbar() {
+    // An automatic apply must never be explicit, or it would undo the
+    // hotkey-show override; a user request must always be.
+    // A drift re-apply never touches the taskbar, so it records no call.
+    let cases: [(Trigger, &[bool]); 5] = [
+        (Trigger::AutoApply, &[false]),
+        (Trigger::Hotkey, &[true]),
+        (Trigger::Tray, &[true]),
+        (Trigger::LiveReapply, &[true]),
+        (Trigger::Drift, &[]),
+    ];
+    for (trigger, expected) in cases {
+        let ops = tracked_ops(true);
+
+        apply_zone_with(&ops, hwnd(), trigger);
+
+        assert_eq!(
+            ops.taskbar_explicit.borrow().as_slice(),
+            expected,
+            "{trigger:?} explicit flag"
+        );
+    }
 }
 
 #[test]

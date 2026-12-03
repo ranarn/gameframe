@@ -184,7 +184,7 @@ pub(crate) fn should_rehide_on_join(
 ) -> bool {
     session == Some(TaskbarHideRestore::FullyHidden)
         && judged_hidden != Some(TaskbarHiddenReason::NotVisible)
-        && !(user_shown && !explicit)
+        && (explicit || !user_shown)
 }
 
 /// `ShowWindow(taskbar, SW_HIDE)` -- the `FullyHidden` mode's technique:
