@@ -1,11 +1,12 @@
 version: 2
 updates:
-  # Wait 3 days before proposing a new release: compromised versions are
-  # usually caught and yanked within days.
-  - package-ecosystem: cargo
-    directory: /
+  - package-ecosystem: "cargo"
+    directory: "/"
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    # Wait 3 days before proposing a new release: compromised versions are
+    # usually caught and yanked within days.
     cooldown:
       default-days: 3
     # Renders as `fix(deps...): ...` so Dependabot updates trigger a patch
@@ -17,10 +18,16 @@ updates:
       include: scope
     groups:
       cargo:
-        patterns: ["*"]
-  - package-ecosystem: github-actions
-    directory: /
+        patterns:
+          - "*"
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
-      interval: monthly
+      interval: weekly
+    open-pull-requests-limit: 5
     cooldown:
       default-days: 3
+    groups:
+      github-actions:
+        patterns:
+          - "*"
