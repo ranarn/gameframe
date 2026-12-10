@@ -79,7 +79,7 @@ impl SettingsApp<'_> {
             for (shape, texture) in &previews.shapes {
                 let image = egui::Image::from_texture(egui::load::SizedTexture::new(
                     texture.id(),
-                    texture.size_vec2(),
+                    texture.resolution_vec2(),
                 ))
                 .fit_to_exact_size(egui::vec2(32.0, 32.0));
                 let button =
@@ -175,7 +175,7 @@ impl SettingsApp<'_> {
                     egui::Stroke::new(1.0, egui::Color32::GRAY),
                     egui::StrokeKind::Inside,
                 );
-                let size = previews.preview.size_vec2();
+                let size = previews.preview.resolution_vec2();
                 let scale = (BOX - 10.0) / size.x.max(size.y);
                 let shown = if scale < 1.0 { size * scale } else { size };
                 let image_rect = egui::Rect::from_center_size(rect.center(), shown);
