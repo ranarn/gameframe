@@ -132,7 +132,7 @@ mod tests {
         let mut bitmap = Bitmap::blank(2, 1, 0, 0);
         bitmap.pixels = vec![1, 2, 3, 255, 0, 0, 0, 0];
         let image = to_color_image(&bitmap).expect("valid bitmap");
-        assert_eq!(image.size, [2, 1]);
+        assert_eq!(image.resolution(), [2, 1]);
     }
 
     #[test]
