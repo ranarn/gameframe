@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - id: next
-        uses: ranarn/release-pilot@b3df6e8ee723f90850472a6e63d58fc34b129b90 # v1.3.0
+        uses: ranarn/release-pilot@c7c3e6260dec3002311f20a022defbb4ec20c8b0 # v1.3.1
         with:
           dry-run: true
           default-bump: none
@@ -240,7 +240,7 @@ jobs:
       # release commit. Anything else (plan's tag pushed to another commit
       # since, or another release in between) is refused before tagging.
       - id: check
-        uses: ranarn/release-pilot@b3df6e8ee723f90850472a6e63d58fc34b129b90 # v1.3.0
+        uses: ranarn/release-pilot@c7c3e6260dec3002311f20a022defbb4ec20c8b0 # v1.3.1
         with:
           dry-run: true
           default-bump: none
@@ -268,7 +268,7 @@ jobs:
       # attempt, replacing same-name assets, creates the release if the tag
       # has none, and fails without touching anything if it is published.
       - id: release
-        uses: ranarn/release-pilot@b3df6e8ee723f90850472a6e63d58fc34b129b90 # v1.3.0
+        uses: ranarn/release-pilot@c7c3e6260dec3002311f20a022defbb4ec20c8b0 # v1.3.1
         with:
           default-bump: none
           bump-minor-pre-major: ${{ inputs.minor-pre-major }}
