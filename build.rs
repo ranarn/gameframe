@@ -24,12 +24,30 @@ fn main() {
         "LegalCopyright",
         "Copyright (C) 2026 Jonas Ranerfors. Licensed under GPL-3.0-or-later.",
     );
-    // Per-Monitor V2 DPI awareness from the first instruction, so every Win32
-    // coordinate (monitor geometry, window rects, SetWindowPos) is in physical
-    // pixels regardless of when winit/eframe first runs. `dpiAware` is the
-    // fallback for pre-Windows-10-1703 loaders, which ignore `dpiAwareness`.
+    // The application manifest. A malformed one stops the exe from starting
+    // (side-by-side configuration error).
+    //
+    // - `windowsSettings`: Per-Monitor V2 DPI awareness from the first
+    //   instruction, so every Win32 coordinate (monitor geometry, window rects,
+    //   SetWindowPos) is in physical pixels regardless of when winit/eframe
+    //   first runs. `dpiAware` is the fallback for pre-Windows-10-1703 loaders,
+    //   which ignore `dpiAwareness`.
+    // - `dependency`: Common Controls v6, so `MessageBoxW` dialogs get themed
+    //   buttons instead of the classic comctl32 v5 ones.
+    // - `compatibility`: declares Windows 10/11 support (one GUID covers both);
+    //   without it Windows runs the process in a Windows 8 compatibility context.
     resource.set_manifest(
         r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
