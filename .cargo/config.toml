@@ -1,2 +1,9 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[profile.release]
+# Keeps build-machine source paths out of the exe (panic locations end up in
+# gameframe.log, which users paste into bug reports). Set here, not in
+# Cargo.toml: Cargo older than 1.101 rejects a manifest with this key, which
+# breaks tools that only read the manifest (cargo-deny, Dependabot).
+trim-paths = "object"

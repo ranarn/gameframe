@@ -61,9 +61,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-# Keeps build-machine source paths out of the exe (panic locations end up in
-# gameframe.log, which users paste into bug reports).
-trim-paths = "object"
 
 [build-dependencies]
 winresource = "0.1.34"
