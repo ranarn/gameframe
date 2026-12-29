@@ -518,9 +518,9 @@ pub(crate) fn read_cursor_image(handle: HCURSOR) -> Option<Bitmap> {
     })();
     // Safety: GetIconInfo handed us these bitmaps to delete.
     unsafe {
-        DeleteObject(info.hbmMask as HGDIOBJ);
+        DeleteObject(info.hbmMask);
         if !info.hbmColor.is_null() {
-            DeleteObject(info.hbmColor as HGDIOBJ);
+            DeleteObject(info.hbmColor);
         }
     }
     image
@@ -531,7 +531,7 @@ fn read_bitmap_bgra(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     let mut bm = BITMAP::default();
     let size = size_of::<BITMAP>() as i32;
     // SAFETY: `bm` is a valid out-pointer of the size passed.
-    if unsafe { GetObjectW(bitmap as HGDIOBJ, size, (&raw mut bm).cast()) } == 0 {
+    if unsafe { GetObjectW(bitmap, size, (&raw mut bm).cast()) } == 0 {
         return None;
     }
     let (width, height) = (bm.bmWidth.max(0) as u32, bm.bmHeight.max(0) as u32);

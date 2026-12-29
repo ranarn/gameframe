@@ -68,6 +68,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// The title of the zone editor's window (also what the hang watchdog of the
 /// zone-editor child process finds it by).
 pub(crate) const ZONE_EDITOR_TITLE: &str = "GameFrame zone editor";
+/// [`ZONE_EDITOR_TITLE`] for the Win32 lookup.
+pub(crate) const ZONE_EDITOR_TITLE_W: windows_sys::core::PCWSTR =
+    windows_sys::core::w!("GameFrame zone editor");
 
 /// Drawn size of a resize handle square, in egui points (scales with DPI, so
 /// it stays usable at 100-200 %).
