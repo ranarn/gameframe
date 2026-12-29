@@ -63,7 +63,7 @@ Settings are stored in `%APPDATA%\GameFrame\config.toml`, and a log in
 
 ## Building from source
 
-Requires a stable Rust toolchain targeting `x86_64-pc-windows-msvc`.
+Requires Rust 1.101 or newer (stable), targeting `x86_64-pc-windows-msvc`.
 
 ```powershell
 cargo run              # debug build
