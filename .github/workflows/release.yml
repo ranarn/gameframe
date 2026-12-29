@@ -58,12 +58,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # All three Release Pilot steps must pass allow-major: the action's own
+      # default is true, so a step that omits it accepts any major bump.
       - id: next
         uses: ranarn/release-pilot@f218d9684db994baff052c01181ac5fcb375408e # v1.5.0
         with:
           dry-run: true
           default-bump: none
           bump-minor-pre-major: ${{ inputs.minor-pre-major }}
+          allow-major: ${{ inputs.allow-major }}
+          group-dependency-updates: true
 
       - name: Require something to release
         env:
@@ -74,51 +78,6 @@ jobs:
             exit 1
           fi
           echo "Next version: $VERSION"
-
-      # Computed here from the versions themselves, independent of how
-      # Release Pilot treats breaking changes below 1.0. The previous version
-      # is Release Pilot's own previous-version output: it bases the bump on
-      # the highest semver tag with the prefix, not the nearest reachable one
-      # (findLatestTag in src/release/tags.ts, ranarn/release-pilot v1.5.0),
-      # so this guard compares against exactly what it bumped from.
-      - name: Guard against an accidental major bump
-        env:
-          VERSION: ${{ steps.next.outputs.version }}
-          PREV_TAG: ${{ steps.next.outputs.previous-tag }}
-          PREV_VERSION: ${{ steps.next.outputs.previous-version }}
-          ALLOW_MAJOR: ${{ inputs.allow-major }}
-        run: |
-          # Release Pilot reports no previous tag as an empty value. Only then
-          # is 0.0.0 the right baseline; a tag without a version means the
-          # output is missing or renamed, so fail closed rather than treat
-          # every run as coming from 0.0.0.
-          if [ -z "$PREV_TAG" ]; then
-            prev=0.0.0
-          elif [ -z "$PREV_VERSION" ]; then
-            echo "::error::Release Pilot reported previous tag '$PREV_TAG' but no previous-version output; refusing to guess the baseline."
-            exit 1
-          else
-            prev=$PREV_VERSION
-          fi
-          prev_major=${prev%%.*}
-          next_major=${VERSION%%.*}
-          # Fail closed: a non-numeric major would make the comparison below
-          # error out inside `if` and silently fall through to "allowed".
-          if ! [[ "$prev_major" =~ ^[0-9]+$ && "$next_major" =~ ^[0-9]+$ ]]; then
-            echo "::error::Cannot compare versions: previous '$prev' (tag '$PREV_TAG'), next '$VERSION'. Both must start with a numeric major."
-            exit 1
-          fi
-          if [ "$next_major" -gt "$prev_major" ]; then
-            if [ "$ALLOW_MAJOR" = "true" ]; then
-              echo "Major guard: $prev -> $VERSION is a major bump, allowed by allow-major"
-            else
-              echo "Major guard: $prev -> $VERSION is a major bump, refused"
-              echo "::error::Release Pilot computed $VERSION from $prev, a major bump. If this jump is intended, re-run the workflow with allow-major enabled."
-              exit 1
-            fi
-          else
-            echo "Major guard: $prev -> $VERSION, allowed (no major bump)"
-          fi
 
   build:
     needs: plan
@@ -245,6 +204,8 @@ jobs:
           dry-run: true
           default-bump: none
           bump-minor-pre-major: ${{ inputs.minor-pre-major }}
+          allow-major: ${{ inputs.allow-major }}
+          group-dependency-updates: true
           commit-sha: ${{ github.sha }}
 
       - name: Require plan's tag
@@ -272,6 +233,8 @@ jobs:
         with:
           default-bump: none
           bump-minor-pre-major: ${{ inputs.minor-pre-major }}
+          allow-major: ${{ inputs.allow-major }}
+          group-dependency-updates: true
           commit-sha: ${{ github.sha }}
           create-release: true
           release-draft: true
