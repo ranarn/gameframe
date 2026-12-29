@@ -294,16 +294,26 @@ impl Drop for SettingsGuard {
 
 fn command_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
-    *MESSAGE.get_or_init(|| register_message(MESSAGE_NAME))
+    *MESSAGE.get_or_init(|| {
+        // SAFETY: `MESSAGE_NAME` is a static, NUL-terminated `w!` string.
+        unsafe { register_message(MESSAGE_NAME) }
+    })
 }
 
 fn restricted_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
-    *MESSAGE.get_or_init(|| register_message(RESTRICTED_MESSAGE_NAME))
+    *MESSAGE.get_or_init(|| {
+        // SAFETY: `RESTRICTED_MESSAGE_NAME` is a static, NUL-terminated `w!`
+        // string.
+        unsafe { register_message(RESTRICTED_MESSAGE_NAME) }
+    })
 }
 
-fn register_message(name: PCWSTR) -> u32 {
-    // SAFETY: callers pass `w!` consts, which are NUL-terminated and static.
+/// # Safety
+///
+/// `name` must point to a NUL-terminated UTF-16 string.
+unsafe fn register_message(name: PCWSTR) -> u32 {
+    // SAFETY: the caller guarantees `name` is NUL-terminated.
     unsafe { RegisterWindowMessageW(name) }
 }
 
@@ -542,7 +552,8 @@ pub(crate) fn find_settings_window() -> Option<HWND> {
         0 => current_pid(),
         pid => pid,
     };
-    find_window_of(SETTINGS_TITLE_W, pid)
+    // SAFETY: `SETTINGS_TITLE_W` is a static, NUL-terminated `w!` string.
+    unsafe { find_window_of(SETTINGS_TITLE_W, pid) }
 }
 
 /// In a Settings or zone-editor child: this process's own window (Settings or
@@ -550,8 +561,11 @@ pub(crate) fn find_settings_window() -> Option<HWND> {
 /// child's main thread.
 pub(crate) fn find_own_ui_window() -> Option<HWND> {
     let pid = current_pid();
-    find_window_of(SETTINGS_TITLE_W, pid)
-        .or_else(|| find_window_of(crate::zone_overlay::ZONE_EDITOR_TITLE_W, pid))
+    // SAFETY: both titles are static, NUL-terminated `w!` strings.
+    unsafe {
+        find_window_of(SETTINGS_TITLE_W, pid)
+            .or_else(|| find_window_of(crate::zone_overlay::ZONE_EDITOR_TITLE_W, pid))
+    }
 }
 
 fn current_pid() -> u32 {
@@ -560,8 +574,13 @@ fn current_pid() -> u32 {
 }
 
 /// The top-level window titled `title` that belongs to process `pid`.
-fn find_window_of(title: PCWSTR, pid: u32) -> Option<HWND> {
-    // SAFETY: plain Win32 calls; callers pass static `w!` titles.
+///
+/// # Safety
+///
+/// `title` must point to a NUL-terminated UTF-16 string.
+unsafe fn find_window_of(title: PCWSTR, pid: u32) -> Option<HWND> {
+    // SAFETY: plain Win32 calls; the caller guarantees `title` is
+    // NUL-terminated.
     unsafe {
         let mut prev: HWND = std::ptr::null_mut();
         loop {

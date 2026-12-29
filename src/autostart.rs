@@ -284,6 +284,13 @@ mod tests {
     }
 
     #[test]
+    fn wide_value_name_matches_the_value_name() {
+        // SAFETY: a `w!` string is null-terminated.
+        let wide = unsafe { crate::wide::decode_wide(VALUE_NAME_W) };
+        assert_eq!(wide, VALUE_NAME);
+    }
+
+    #[test]
     fn run_command_quotes_a_path_containing_spaces() {
         let command = run_command(Path::new(
             r"C:\Users\First Last\AppData\Local\Programs\GameFrame\gameframe.exe",
