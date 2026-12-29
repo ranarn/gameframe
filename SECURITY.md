@@ -114,9 +114,12 @@ Updates are only accepted when signed with the release key, so before the first
 signed release:
 
 1. Generate the key pair with [minisign](https://jedisct1.github.io/minisign/)
-   0.12 or newer, on a trusted machine, with a password:
-   `minisign -G -p gameframe.pub -s gameframe.key`. Keep `gameframe.key` and the
-   password offline (a password manager); never commit them.
+   2.0.1 or newer, on a trusted machine, with a password:
+   `minisign -G -E -p gameframe.pub -s gameframe.key`. `-E` is required: it makes
+   an Ed25519 key, while a plain `-G` makes an SLH-DSA key, which the release
+   workflow refuses and older GameFrame versions cannot verify. Keep
+   `gameframe.key` and the password offline (a password manager); never commit
+   them.
 2. In the repository, create the GitHub Environment `release`
    (Settings -> Environments) with **required reviewers**, set **Deployment
    branches and tags** to **Selected branches and tags** -> `main` (so a

@@ -176,10 +176,10 @@ impl std::error::Error for TrayUiError {
 
 /// The `uID` `tray-icon` gives the shell for its icon: the crate numbers its
 /// icons from 1 with a process-wide counter and GameFrame creates exactly one
-/// (`tray-icon` 0.26 has no accessor for it). A wrong value only makes the
+/// (`tray-icon` 0.29 has no accessor for it). A wrong value only makes the
 /// balloon fail, which [`crate::notice::notify`] answers with a message box.
 ///
-/// Verified against `tray-icon` 0.26.1: `counter.rs` starts its process-wide
+/// Verified against `tray-icon` 0.29.0: `counter.rs` starts its process-wide
 /// `COUNTER` at 1, `next()` is a `fetch_add`, and the result is the `uID` that
 /// `register_tray_icon` passes to `Shell_NotifyIconW`. Holds only while
 /// `Tray::new` runs once per process; recheck on a `tray-icon` bump.

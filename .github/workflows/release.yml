@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - id: next
-        uses: ranarn/release-pilot@42adc4cfef82e5061abccc5fb74d7def5f66c596 # v1.3.2
+        uses: ranarn/release-pilot@f218d9684db994baff052c01181ac5fcb375408e # v1.5.0
         with:
           dry-run: true
           default-bump: none
@@ -79,7 +79,7 @@ jobs:
       # Release Pilot treats breaking changes below 1.0. The previous version
       # is Release Pilot's own previous-version output: it bases the bump on
       # the highest semver tag with the prefix, not the nearest reachable one
-      # (findLatestTag in src/release/tags.ts, ranarn/release-pilot v1.3.0),
+      # (findLatestTag in src/release/tags.ts, ranarn/release-pilot v1.5.0),
       # so this guard compares against exactly what it bumped from.
       - name: Guard against an accidental major bump
         env:
@@ -136,10 +136,10 @@ jobs:
     permissions:
       contents: write
     env:
-      # minisign 0.12, the Linux build of the upstream release. Pinned by
+      # minisign 2.0.1, the Linux build of the upstream release. Pinned by
       # SHA-256 like Inno Setup in build.yml; the tarball is not signed by us.
-      MINISIGN_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
-      MINISIGN_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+      MINISIGN_URL: https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+      MINISIGN_SHA256: a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d
     steps:
       # Release Pilot pushes the tag with git, so the checkout keeps its
       # credentials in this job only.
@@ -240,7 +240,7 @@ jobs:
       # release commit. Anything else (plan's tag pushed to another commit
       # since, or another release in between) is refused before tagging.
       - id: check
-        uses: ranarn/release-pilot@42adc4cfef82e5061abccc5fb74d7def5f66c596 # v1.3.2
+        uses: ranarn/release-pilot@f218d9684db994baff052c01181ac5fcb375408e # v1.5.0
         with:
           dry-run: true
           default-bump: none
@@ -268,7 +268,7 @@ jobs:
       # attempt, replacing same-name assets, creates the release if the tag
       # has none, and fails without touching anything if it is published.
       - id: release
-        uses: ranarn/release-pilot@42adc4cfef82e5061abccc5fb74d7def5f66c596 # v1.3.2
+        uses: ranarn/release-pilot@f218d9684db994baff052c01181ac5fcb375408e # v1.5.0
         with:
           default-bump: none
           bump-minor-pre-major: ${{ inputs.minor-pre-major }}
