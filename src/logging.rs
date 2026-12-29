@@ -251,12 +251,9 @@ fn tagged(tag: Option<&str>, name: &str) -> String {
 
 /// Local wall-clock time, `YYYY-MM-DD hh:mm:ss.mmm`.
 fn timestamp() -> String {
+    let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
     // Safety: GetLocalTime only fills the out-struct.
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
-        t
-    };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds

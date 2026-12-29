@@ -16,7 +16,7 @@ use global_hotkey::hotkey::HotKey;
 
 /// Actions GameFrame can bind a global hotkey to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[allow(clippy::enum_variant_names)] // every action is a toggle
+#[expect(clippy::enum_variant_names)] // every action is a toggle
 pub enum HotkeyAction {
     ToggleBorderless,
     /// Toggles the taskbar hidden/visible, using whichever technique

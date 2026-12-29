@@ -268,12 +268,13 @@ fn is_user_modal(flags: u32) -> bool {
 /// Whether the watched thread is in a menu or move/size modal loop (tray
 /// menu, system menu, dragging the window). False if the query fails.
 fn thread_in_user_modal(thread: u32) -> bool {
-    // SAFETY: GUITHREADINFO is plain data; cbSize is set before the call.
-    unsafe {
-        let mut info: GUITHREADINFO = std::mem::zeroed();
-        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-        GetGUIThreadInfo(thread, &mut info) != 0 && is_user_modal(info.flags)
-    }
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is a valid out-pointer with `cbSize` set.
+    let ok = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
+    ok && is_user_modal(info.flags)
 }
 
 /// Last breadcrumb: label and when it was entered.

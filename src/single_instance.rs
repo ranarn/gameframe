@@ -19,6 +19,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError,
 };
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::core::{PCWSTR, w};
 
 /// Same GUID as the installer's `AppId`, so the name can't collide with
 /// another app's mutex.
@@ -26,6 +27,8 @@ pub(crate) const MUTEX_NAME: &str = "Local\\GameFrame-5C28E192-0AB5-4FA5-8874-88
 
 /// Command-line flag passed to the elevated child by `relaunch_elevated`.
 pub(crate) const ELEVATED_RELAUNCH_FLAG: &str = "--elevated-relaunch";
+/// [`ELEVATED_RELAUNCH_FLAG`] for `ShellExecuteW`.
+pub(crate) const ELEVATED_RELAUNCH_FLAG_W: PCWSTR = w!("--elevated-relaunch");
 
 /// Command-line flag that asks the running instance to quit, see
 /// [`is_quit_request`].
@@ -254,6 +257,13 @@ mod tests {
         assert!(!is_quit_request(["gameframe.exe"]));
         assert!(!is_quit_request(["--quit"]));
         assert!(!is_quit_request(["gameframe.exe", "--elevated-relaunch"]));
+    }
+
+    #[test]
+    fn wide_relaunch_flag_is_the_flag_the_child_looks_for() {
+        // SAFETY: a `w!` string is null-terminated.
+        let wide = unsafe { crate::wide::decode_wide(ELEVATED_RELAUNCH_FLAG_W) };
+        assert_eq!(wide, ELEVATED_RELAUNCH_FLAG);
     }
 
     #[test]

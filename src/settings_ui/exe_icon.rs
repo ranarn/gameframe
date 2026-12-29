@@ -101,8 +101,7 @@ fn to_color_image(bitmap: &Bitmap) -> Option<egui::ColorImage> {
 /// the file is missing or the icon can't be read.
 fn load(path: &Path) -> Option<Bitmap> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut info: SHFILEINFOW = unsafe { std::mem::zeroed() };
+    let mut info = SHFILEINFOW::default();
     // SAFETY: `wide` is NUL-terminated and `info` is a valid out-pointer of
     // the size passed.
     let ok = unsafe {
@@ -110,7 +109,7 @@ fn load(path: &Path) -> Option<Bitmap> {
             wide.as_ptr(),
             0,
             &mut info,
-            std::mem::size_of::<SHFILEINFOW>() as u32,
+            size_of::<SHFILEINFOW>() as u32,
             SHGFI_ICON | SHGFI_LARGEICON,
         )
     };

@@ -130,7 +130,7 @@ impl SettingsTab {
 /// Which of GameFrame's three hotkey fields a press-to-bind capture applies
 /// to. See [`SettingsState::capturing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::enum_variant_names)] // mirrors `hotkeys::HotkeyAction`
+#[expect(clippy::enum_variant_names)] // mirrors `hotkeys::HotkeyAction`
 pub enum HotkeyField {
     ToggleBorderless,
     ToggleTaskbarAutohide,

@@ -151,7 +151,7 @@ fn create_mutex(wide_name: &[u16], sddl: &str) -> (HANDLE, bool) {
         return (std::ptr::null_mut(), false);
     }
     let attributes = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: descriptor,
         bInheritHandle: 0,
     };

@@ -181,6 +181,10 @@ fn delete_value(root: HKEY, subkey: &str, value_name: &str) -> Result<(), Autost
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Registry::{RRF_RT_REG_SZ, RegDeleteTreeW};
+    use windows_sys::core::{PCWSTR, w};
+
+    /// [`VALUE_NAME`] for the registry calls the tests make themselves.
+    const VALUE_NAME_W: PCWSTR = w!("GameFrame");
 
     /// A throwaway `HKCU\Software\GameFrameTest-<pid>-<name>` key, deleted on
     /// drop, standing in for both the `Run` and `StartupApproved\Run` keys.
@@ -211,7 +215,6 @@ mod tests {
 
         fn read_run_value(&self) -> Option<String> {
             let subkey = encode_wide(&self.run);
-            let value = encode_wide(VALUE_NAME);
             let mut buf = [0u16; 1024];
             let mut size = (buf.len() * size_of::<u16>()) as u32;
             // SAFETY: the key and value names are NUL-terminated UTF-16 strings and the data/size arguments are valid for the stated length; all outlive the call.
@@ -219,7 +222,7 @@ mod tests {
                 RegGetValueW(
                     HKEY_CURRENT_USER,
                     subkey.as_ptr(),
-                    value.as_ptr(),
+                    VALUE_NAME_W,
                     RRF_RT_REG_SZ,
                     std::ptr::null_mut(),
                     buf.as_mut_ptr().cast(),
@@ -236,14 +239,13 @@ mod tests {
 
         fn set_approved_override(&self) {
             let subkey = encode_wide(&self.approved);
-            let value = encode_wide(VALUE_NAME);
             let data = [3u8; 12];
             // SAFETY: the key and value names are NUL-terminated UTF-16 strings and the data/size arguments are valid for the stated length; all outlive the call.
             let code = unsafe {
                 RegSetKeyValueW(
                     HKEY_CURRENT_USER,
                     subkey.as_ptr(),
-                    value.as_ptr(),
+                    VALUE_NAME_W,
                     windows_sys::Win32::System::Registry::REG_BINARY,
                     data.as_ptr().cast(),
                     data.len() as u32,
@@ -254,14 +256,13 @@ mod tests {
 
         fn approved_override_exists(&self) -> bool {
             let subkey = encode_wide(&self.approved);
-            let value = encode_wide(VALUE_NAME);
             let mut size = 0u32;
             // SAFETY: the key and value names are NUL-terminated UTF-16 strings and the data/size arguments are valid for the stated length; all outlive the call.
             let code = unsafe {
                 RegGetValueW(
                     HKEY_CURRENT_USER,
                     subkey.as_ptr(),
-                    value.as_ptr(),
+                    VALUE_NAME_W,
                     RRF_RT_ANY,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),

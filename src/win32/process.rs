@@ -16,6 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, SW_SHOWNORMAL,
 };
+use windows_sys::core::w;
 
 /// Resolves the current foreground window's `HWND`, via `GetForegroundWindow()`.
 ///
@@ -45,22 +46,22 @@ pub fn foreground_window() -> Option<HWND> {
 /// exercised by this crate's automated tests -- see module docs.
 pub fn relaunch_elevated() -> Result<(), Win32Error> {
     let exe_path = std::env::current_exe().map_err(Win32Error::Os)?;
-    let verb = encode_wide("runas");
+    let verb = w!("runas");
     let file = encode_wide(exe_path.to_string_lossy().as_ref());
     // The flag tells the child to wait for this (old) instance to release
     // the single-instance mutex instead of exiting on first contact.
-    let params = encode_wide(crate::single_instance::ELEVATED_RELAUNCH_FLAG);
+    let params = crate::single_instance::ELEVATED_RELAUNCH_FLAG_W;
 
     // Safety: `verb`, `file` and `params` are valid, null-terminated UTF-16
-    // buffers kept alive for the duration of this call; the remaining
+    // strings (static, or kept alive for this call); the remaining
     // pointer arguments (`hwnd`, `lpdirectory`) are null, which
     // `ShellExecuteW` documents as valid ("use current/none").
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
-            verb.as_ptr(),
+            verb,
             file.as_ptr(),
-            params.as_ptr(),
+            params,
             std::ptr::null(),
             SW_SHOWNORMAL,
         )
@@ -115,7 +116,7 @@ fn query_token_elevation() -> Option<bool> {
         let ok = GetTokenInformation(
             token,
             TokenElevation,
-            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            (&raw mut elevation).cast(),
             size_of::<TOKEN_ELEVATION>() as u32,
             &mut returned,
         );
@@ -392,9 +393,10 @@ fn find_pid_by_exe_path(exe_path: &Path) -> Option<u32> {
     }
     let snapshot = SnapshotGuard(raw);
 
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
 
     // SAFETY: `snapshot.0` is the live handle just created above; `entry` is a
     // valid, correctly-sized out-pointer with `dwSize` set, per
@@ -512,8 +514,7 @@ pub fn primary_work_area() -> MonitorGeometry {
     };
     // Safety: `SPI_GETWORKAREA` writes one `RECT` through the pointer, which
     // outlives the call.
-    let ok =
-        unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut rect as *mut RECT).cast(), 0) };
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut rect).cast(), 0) };
     if ok == 0 || rect.right <= rect.left || rect.bottom <= rect.top {
         // Polled every frame by the zone editor: log the first failure only.
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
