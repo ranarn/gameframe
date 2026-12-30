@@ -501,8 +501,8 @@ mod tests {
             let ok = GetUserObjectInformationW(
                 station,
                 UOI_FLAGS,
-                (&mut flags as *mut USEROBJECTFLAGS).cast(),
-                std::mem::size_of::<USEROBJECTFLAGS>() as u32,
+                (&raw mut flags).cast(),
+                size_of::<USEROBJECTFLAGS>() as u32,
                 &mut needed,
             );
             ok != 0 && flags.dwFlags & WSF_VISIBLE as u32 != 0
@@ -563,11 +563,13 @@ mod tests {
                 Frame::Borderless => WS_POPUP,
             };
             let class: Vec<u16> = format!("{class_name}\0").encode_utf16().collect();
-            // Safety: all-zero is a valid WNDCLASSW; the fields set are valid.
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(counting_proc),
+                lpszClassName: class.as_ptr(),
+                ..Default::default()
+            };
+            // Safety: `wc` and `class` are valid and outlive the calls.
             let hwnd = unsafe {
-                let mut wc: WNDCLASSW = std::mem::zeroed();
-                wc.lpfnWndProc = Some(counting_proc);
-                wc.lpszClassName = class.as_ptr();
                 assert_ne!(RegisterClassW(&wc), 0, "class registration");
                 CreateWindowExW(
                     0,

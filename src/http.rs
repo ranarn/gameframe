@@ -17,9 +17,24 @@ use windows_sys::Win32::Networking::WinHttp::{
     WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
     WinHttpSetTimeouts,
 };
+use windows_sys::core::w;
 
 /// GitHub rejects requests without a `User-Agent`.
-const USER_AGENT: &str = concat!("GameFrame/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT_TEXT: &str = concat!("GameFrame/", env!("CARGO_PKG_VERSION"));
+
+/// [`USER_AGENT_TEXT`] as null-terminated UTF-16, encoded at compile time by
+/// hand because `w!` only takes a literal.
+static USER_AGENT: [u16; USER_AGENT_TEXT.len() + 1] = {
+    assert!(USER_AGENT_TEXT.is_ascii());
+    let text = USER_AGENT_TEXT.as_bytes();
+    let mut wide = [0; USER_AGENT_TEXT.len() + 1];
+    let mut i = 0;
+    while i < text.len() {
+        wide[i] = text[i] as u16;
+        i += 1;
+    }
+    wide
+};
 
 /// Applied to name resolution, connect, send and receive each.
 const TIMEOUT_MS: i32 = 10_000;
@@ -90,11 +105,10 @@ fn request(
     follow_redirects: bool,
     sink: Sink,
 ) -> Result<Reply, HttpError> {
-    let agent = encode_wide(USER_AGENT);
-    // SAFETY: `agent` is a NUL-terminated UTF-16 string that outlives the call; the other arguments are plain values or null; the returned handle is wrapped in its guard right away.
+    // SAFETY: `USER_AGENT` is a static NUL-terminated UTF-16 string; the other arguments are plain values or null; the returned handle is wrapped in its guard right away.
     let session = Handle::new(unsafe {
         WinHttpOpen(
-            agent.as_ptr(),
+            USER_AGENT.as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             std::ptr::null(),
             std::ptr::null(),
@@ -115,7 +129,7 @@ fn request(
     })
     .ok_or_else(|| failed("WinHttpConnect"))?;
 
-    let verb = encode_wide("GET");
+    let verb = w!("GET");
     let path = encode_wide(path);
     let accept_type = encode_wide(accept);
     let accept_types = [accept_type.as_ptr(), std::ptr::null()];
@@ -123,7 +137,7 @@ fn request(
     let request = Handle::new(unsafe {
         WinHttpOpenRequest(
             connection.0,
-            verb.as_ptr(),
+            verb,
             path.as_ptr(),
             std::ptr::null(),
             std::ptr::null(),
@@ -140,8 +154,8 @@ fn request(
             WinHttpSetOption(
                 request.0,
                 WINHTTP_OPTION_REDIRECT_POLICY,
-                &policy as *const u32 as *const c_void,
-                std::mem::size_of::<u32>() as u32,
+                (&raw const policy).cast(),
+                size_of::<u32>() as u32,
             )
         } == 0
         {
@@ -160,14 +174,14 @@ fn request(
     }
 
     let mut status: u32 = 0;
-    let mut status_len = std::mem::size_of::<u32>() as u32;
+    let mut status_len = size_of::<u32>() as u32;
     // SAFETY: `request.0` is an open request handle; `status` is a writable `u32` of the `status_len` bytes passed (updated in place); the name and index pointers are null.
     if unsafe {
         WinHttpQueryHeaders(
             request.0,
             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             std::ptr::null(),
-            &mut status as *mut u32 as *mut c_void,
+            (&raw mut status).cast(),
             &mut status_len,
             std::ptr::null_mut(),
         )
@@ -184,7 +198,7 @@ fn request(
                 request.0,
                 WINHTTP_QUERY_LOCATION,
                 std::ptr::null(),
-                location.as_mut_ptr() as *mut c_void,
+                location.as_mut_ptr().cast(),
                 &mut location_len,
                 std::ptr::null_mut(),
             )
@@ -207,7 +221,7 @@ fn request(
         if unsafe {
             WinHttpReadData(
                 request.0,
-                chunk.as_mut_ptr() as *mut c_void,
+                chunk.as_mut_ptr().cast(),
                 chunk.len() as u32,
                 &mut read,
             )
@@ -351,6 +365,12 @@ fn vet_hop<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_agent_is_the_null_terminated_utf16_of_its_text() {
+        let expected: Vec<u16> = USER_AGENT_TEXT.encode_utf16().chain([0]).collect();
+        assert_eq!(USER_AGENT.as_slice(), expected);
+    }
 
     #[test]
     fn split_https_url_separates_host_and_path_with_query() {

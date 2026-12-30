@@ -33,7 +33,6 @@
 
 use crate::cursor_style::{self, Bitmap, CursorSettings, CursorShape, ShakeDetector};
 use crate::profile_store::{self, Config};
-use crate::wide::encode_wide;
 use crate::window_filter;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +65,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_NCHITTEST, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
+use windows_sys::core::{PCWSTR, w};
 
 /// How often the window follows the cursor while shown (~250 Hz, so it keeps
 /// up with high-refresh monitors).
@@ -83,7 +83,7 @@ const SEARCH_INTERVAL: Duration = Duration::from_millis(33);
 /// How often to re-assert `HWND_TOPMOST` while shown, in case the game made
 /// its own window topmost after ours.
 const TOPMOST_INTERVAL: Duration = Duration::from_millis(500);
-const WINDOW_CLASS: &str = "GameFrameGameCursor";
+const WINDOW_CLASS: PCWSTR = w!("GameFrameGameCursor");
 
 /// What the overlay thread needs from the config.
 #[derive(Debug, Clone, Default)]
@@ -417,9 +417,10 @@ struct CursorState {
 /// desktop).
 fn read_cursor() -> Option<CursorState> {
     let mut pt = POINT { x: 0, y: 0 };
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut info: CURSORINFO = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
+    let mut info = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
     // Safety: valid out-pointers sized per the API contract.
     unsafe {
         if GetCursorPos(&mut pt) == 0 || GetCursorInfo(&mut info) == 0 {
@@ -435,8 +436,7 @@ fn read_cursor() -> Option<CursorState> {
 }
 
 fn pump_messages() {
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    let mut msg = MSG::default();
     // Safety: standard non-blocking message pump on this thread's queue.
     unsafe {
         while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -485,8 +485,7 @@ pub fn last_game_cursor() -> Option<Bitmap> {
 /// color with alpha (or without, using the AND mask) and old monochrome
 /// cursors (AND mask on top of XOR mask in one double-height bitmap).
 pub(crate) fn read_cursor_image(handle: HCURSOR) -> Option<Bitmap> {
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut info: ICONINFO = unsafe { std::mem::zeroed() };
+    let mut info = ICONINFO::default();
     // Safety: valid out-pointer; on success we own (and delete below) the
     // two bitmaps it returns.
     if unsafe { GetIconInfo(handle, &mut info) } == 0 {
@@ -519,9 +518,9 @@ pub(crate) fn read_cursor_image(handle: HCURSOR) -> Option<Bitmap> {
     })();
     // Safety: GetIconInfo handed us these bitmaps to delete.
     unsafe {
-        DeleteObject(info.hbmMask as HGDIOBJ);
+        DeleteObject(info.hbmMask);
         if !info.hbmColor.is_null() {
-            DeleteObject(info.hbmColor as HGDIOBJ);
+            DeleteObject(info.hbmColor);
         }
     }
     image
@@ -529,28 +528,27 @@ pub(crate) fn read_cursor_image(handle: HCURSOR) -> Option<Bitmap> {
 
 /// A bitmap's pixels as 32-bit top-down BGRA: `(width, height, bytes)`.
 fn read_bitmap_bgra(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut bm: BITMAP = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<BITMAP>() as i32;
+    let mut bm = BITMAP::default();
+    let size = size_of::<BITMAP>() as i32;
     // SAFETY: `bm` is a valid out-pointer of the size passed.
-    if unsafe { GetObjectW(bitmap as HGDIOBJ, size, (&raw mut bm).cast()) } == 0 {
+    if unsafe { GetObjectW(bitmap, size, (&raw mut bm).cast()) } == 0 {
         return None;
     }
     let (width, height) = (bm.bmWidth.max(0) as u32, bm.bmHeight.max(0) as u32);
     if width == 0 || height == 0 || width > 256 || height > 512 {
         return None;
     }
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut header: BITMAPINFO = unsafe { std::mem::zeroed() };
-    header.bmiHeader = BITMAPINFOHEADER {
-        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: width as i32,
-        biHeight: -(height as i32), // top-down
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB,
-        // SAFETY: all-zero bytes are a valid value of this plain C struct.
-        ..unsafe { std::mem::zeroed() }
+    let mut header = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32), // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
     };
     let mut pixels = vec![0u8; (width * height * 4) as usize];
     // Safety: the screen DC is released below; `pixels` holds exactly
@@ -648,16 +646,17 @@ struct LayeredWindow {
 
 impl LayeredWindow {
     fn create() -> Option<Self> {
-        let class_name = encode_wide(WINDOW_CLASS);
-        // Safety: the class/window structs are fully initialized and the
-        // wide strings outlive the calls.
+        // Safety: the class struct is fully initialized and its class name is
+        // a static wide string.
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
-            let mut class: WNDCLASSEXW = std::mem::zeroed();
-            class.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
-            class.lpfnWndProc = Some(window_proc);
-            class.hInstance = instance;
-            class.lpszClassName = class_name.as_ptr();
+            let class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                lpszClassName: WINDOW_CLASS,
+                ..Default::default()
+            };
             // Fails harmlessly if already registered by an earlier thread.
             RegisterClassExW(&class);
             let hwnd = CreateWindowExW(
@@ -666,8 +665,8 @@ impl LayeredWindow {
                     | WS_EX_TOPMOST
                     | WS_EX_TOOLWINDOW
                     | WS_EX_NOACTIVATE,
-                class_name.as_ptr(),
-                class_name.as_ptr(),
+                WINDOW_CLASS,
+                WINDOW_CLASS,
                 WS_POPUP,
                 0,
                 0,
@@ -853,18 +852,18 @@ impl Drop for LayeredWindow {
 
 /// A top-down 32-bit DIB section and a pointer to its pixels.
 fn create_dib(width: u32, height: u32) -> (HBITMAP, *mut u8) {
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
-    info.bmiHeader = BITMAPINFOHEADER {
-        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: width as i32,
-        // Negative height = top-down rows, matching `Bitmap`'s layout.
-        biHeight: -(height as i32),
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB,
-        // SAFETY: all-zero bytes are a valid value of this plain C struct.
-        ..unsafe { std::mem::zeroed() }
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            // Negative height = top-down rows, matching `Bitmap`'s layout.
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
     };
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
     // Safety: `info` is a valid header; `bits` receives the pixel pointer.
@@ -878,7 +877,7 @@ fn create_dib(width: u32, height: u32) -> (HBITMAP, *mut u8) {
             0,
         )
     };
-    (dib, bits as *mut u8)
+    (dib, bits.cast())
 }
 
 #[cfg(test)]

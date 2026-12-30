@@ -141,8 +141,7 @@ fn set_window_long(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX, value: u32) -> Resu
 /// Reads a window's current bounding rectangle (screen coordinates) as a
 /// [`Region`].
 pub(super) fn get_window_region(hwnd: HWND) -> Result<Region, Win32Error> {
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut rect: RECT = unsafe { std::mem::zeroed() };
+    let mut rect = RECT::default();
     // Safety: `hwnd` is a live handle; `rect` is a valid, correctly-sized
     // out-pointer for `GetWindowRect` to write into.
     let ok = unsafe { GetWindowRect(hwnd, &mut rect) };
@@ -164,9 +163,10 @@ pub(super) fn get_restorable_region(hwnd: HWND, maximized: bool) -> Result<Regio
     if !maximized {
         return get_window_region(hwnd);
     }
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
-    placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
     // Safety: `hwnd` is a live handle; `placement` is a valid out-pointer
     // with `length` set, as `GetWindowPlacement` requires.
     if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
@@ -204,9 +204,10 @@ fn workspace_to_screen(region: Region, work_origin: (i32, i32)) -> Region {
 /// The screen position of the top-left of the work area of the monitor `hwnd`
 /// is on.
 fn work_area_origin(hwnd: HWND) -> Result<(i32, i32), Win32Error> {
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     // Safety: `hwnd` is a live handle; `info` is a valid out-pointer with
     // `cbSize` set, as `GetMonitorInfoW` requires.
     let ok = unsafe {
@@ -282,8 +283,8 @@ fn set_corner_preference(hwnd: HWND, preference: i32) -> Result<(), Win32Error> 
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            &preference as *const i32 as *const core::ffi::c_void,
-            std::mem::size_of::<i32>() as u32,
+            (&raw const preference).cast(),
+            size_of::<i32>() as u32,
         )
     };
     if hresult < 0 {

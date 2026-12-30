@@ -66,7 +66,6 @@
 //! [`Command::to_wparam`]/[`Command::from_wparam`], pick its [`Channel`],
 //! decide its [`route`], and handle it in the main loop.
 
-use crate::wide::encode_wide;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -82,19 +81,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PostMessageW, RegisterClassW, RegisterWindowMessageW, SW_RESTORE, SetForegroundWindow,
     ShowWindow, UnregisterClassW, WM_CLOSE, WM_ENDSESSION, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
+use windows_sys::core::{PCWSTR, w};
 
 /// Title of the Settings window (`crate::settings_ui` creates it with this
 /// title); [`find_settings_window`] finds the window by it.
 pub(crate) const SETTINGS_TITLE: &str = "GameFrame Settings";
+/// [`SETTINGS_TITLE`] for the Win32 lookup.
+const SETTINGS_TITLE_W: PCWSTR = w!("GameFrame Settings");
 
 /// Window class of the hidden receiver. Same GUID as the single-instance mutex.
-const CLASS_NAME: &str = "GameFrame.CommandChannel-5C28E192-0AB5-4FA5-8874-88144D010E3B";
+const CLASS_NAME: PCWSTR = w!("GameFrame.CommandChannel-5C28E192-0AB5-4FA5-8874-88144D010E3B");
 /// Name of the registered window message carrying a [`Command`].
-const MESSAGE_NAME: &str = "GameFrame.Command-5C28E192-0AB5-4FA5-8874-88144D010E3B";
+const MESSAGE_NAME: PCWSTR = w!("GameFrame.Command-5C28E192-0AB5-4FA5-8874-88144D010E3B");
 /// Name of the registered window message carrying a [`Channel::Restricted`]
 /// command. The installer's Pascal code hard-codes this name.
-const RESTRICTED_MESSAGE_NAME: &str =
-    "GameFrame.RestrictedCommand-5C28E192-0AB5-4FA5-8874-88144D010E3B";
+const RESTRICTED_MESSAGE_NAME: PCWSTR =
+    w!("GameFrame.RestrictedCommand-5C28E192-0AB5-4FA5-8874-88144D010E3B");
 
 /// How long a sender keeps looking for the running instance's window: the
 /// instance takes the mutex slightly before it creates the window.
@@ -292,18 +294,27 @@ impl Drop for SettingsGuard {
 
 fn command_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
-    *MESSAGE.get_or_init(|| register_message(MESSAGE_NAME))
+    *MESSAGE.get_or_init(|| {
+        // SAFETY: `MESSAGE_NAME` is a static, NUL-terminated `w!` string.
+        unsafe { register_message(MESSAGE_NAME) }
+    })
 }
 
 fn restricted_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
-    *MESSAGE.get_or_init(|| register_message(RESTRICTED_MESSAGE_NAME))
+    *MESSAGE.get_or_init(|| {
+        // SAFETY: `RESTRICTED_MESSAGE_NAME` is a static, NUL-terminated `w!`
+        // string.
+        unsafe { register_message(RESTRICTED_MESSAGE_NAME) }
+    })
 }
 
-fn register_message(name: &str) -> u32 {
-    let name = encode_wide(name);
-    // SAFETY: `name` is NUL-terminated and outlives the call.
-    unsafe { RegisterWindowMessageW(name.as_ptr()) }
+/// # Safety
+///
+/// `name` must point to a NUL-terminated UTF-16 string.
+unsafe fn register_message(name: PCWSTR) -> u32 {
+    // SAFETY: the caller guarantees `name` is NUL-terminated.
+    unsafe { RegisterWindowMessageW(name) }
 }
 
 fn message_for(channel: Channel) -> u32 {
@@ -327,7 +338,6 @@ impl Receiver {
     /// window could not be created; the instance then simply cannot be
     /// signalled.
     pub fn create() -> Option<Receiver> {
-        let class = encode_wide(CLASS_NAME);
         // SAFETY: plain Win32 calls with NUL-terminated strings that outlive
         // them; `wndproc` has the required signature and 'static lifetime.
         unsafe {
@@ -342,7 +352,7 @@ impl Receiver {
                 hCursor: std::ptr::null_mut(),
                 hbrBackground: std::ptr::null_mut(),
                 lpszMenuName: std::ptr::null(),
-                lpszClassName: class.as_ptr(),
+                lpszClassName: CLASS_NAME,
             };
             if RegisterClassW(&wc) == 0 {
                 log!("instance channel: could not register the window class");
@@ -350,8 +360,8 @@ impl Receiver {
             }
             let hwnd = CreateWindowExW(
                 0,
-                class.as_ptr(),
-                class.as_ptr(),
+                CLASS_NAME,
+                CLASS_NAME,
                 0,
                 0,
                 0,
@@ -364,7 +374,7 @@ impl Receiver {
             );
             if hwnd.is_null() {
                 log!("instance channel: could not create the message window");
-                UnregisterClassW(class.as_ptr(), hinstance);
+                UnregisterClassW(CLASS_NAME, hinstance);
                 return None;
             }
             // Let a lower-integrity (non-elevated) sender through UIPI.
@@ -392,8 +402,7 @@ impl Drop for Receiver {
             DestroyWindow(self.hwnd);
             if !self.session_hwnd.is_null() {
                 DestroyWindow(self.session_hwnd);
-                let class = encode_wide(SESSION_CLASS_NAME);
-                UnregisterClassW(class.as_ptr(), GetModuleHandleW(std::ptr::null()));
+                UnregisterClassW(SESSION_CLASS_NAME, GetModuleHandleW(std::ptr::null()));
             }
         }
     }
@@ -448,7 +457,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 /// Window class of the never-shown top-level window that receives
 /// `WM_ENDSESSION`.
-const SESSION_CLASS_NAME: &str = "GameFrame.SessionEnd-5C28E192-0AB5-4FA5-8874-88144D010E3B";
+const SESSION_CLASS_NAME: PCWSTR = w!("GameFrame.SessionEnd-5C28E192-0AB5-4FA5-8874-88144D010E3B");
 
 /// Window procedure of the session-end window. The system sends
 /// `WM_QUERYENDSESSION`/`WM_ENDSESSION` to top-level windows only, never to a
@@ -488,7 +497,6 @@ fn end_session_restore() {
 /// no `ShowWindow` ever): an unshown window has no taskbar button and is not
 /// in Alt+Tab. Must run on the main thread so its pump dispatches the message.
 fn create_session_window(hinstance: windows_sys::Win32::Foundation::HINSTANCE) -> HWND {
-    let class = encode_wide(SESSION_CLASS_NAME);
     // SAFETY: plain Win32 calls with NUL-terminated strings that outlive them;
     // `session_wndproc` has the required signature.
     unsafe {
@@ -502,7 +510,7 @@ fn create_session_window(hinstance: windows_sys::Win32::Foundation::HINSTANCE) -
             hCursor: std::ptr::null_mut(),
             hbrBackground: std::ptr::null_mut(),
             lpszMenuName: std::ptr::null(),
-            lpszClassName: class.as_ptr(),
+            lpszClassName: SESSION_CLASS_NAME,
         };
         if RegisterClassW(&wc) == 0 {
             log!("instance channel: could not register the session-end window class");
@@ -510,8 +518,8 @@ fn create_session_window(hinstance: windows_sys::Win32::Foundation::HINSTANCE) -
         }
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            class.as_ptr(),
-            class.as_ptr(),
+            SESSION_CLASS_NAME,
+            SESSION_CLASS_NAME,
             WS_POPUP,
             0,
             0,
@@ -524,7 +532,7 @@ fn create_session_window(hinstance: windows_sys::Win32::Foundation::HINSTANCE) -
         );
         if hwnd.is_null() {
             log!("instance channel: could not create the session-end window");
-            UnregisterClassW(class.as_ptr(), hinstance);
+            UnregisterClassW(SESSION_CLASS_NAME, hinstance);
         }
         hwnd
     }
@@ -544,7 +552,8 @@ pub(crate) fn find_settings_window() -> Option<HWND> {
         0 => current_pid(),
         pid => pid,
     };
-    find_window_of(SETTINGS_TITLE, pid)
+    // SAFETY: `SETTINGS_TITLE_W` is a static, NUL-terminated `w!` string.
+    unsafe { find_window_of(SETTINGS_TITLE_W, pid) }
 }
 
 /// In a Settings or zone-editor child: this process's own window (Settings or
@@ -552,8 +561,11 @@ pub(crate) fn find_settings_window() -> Option<HWND> {
 /// child's main thread.
 pub(crate) fn find_own_ui_window() -> Option<HWND> {
     let pid = current_pid();
-    find_window_of(SETTINGS_TITLE, pid)
-        .or_else(|| find_window_of(crate::zone_overlay::ZONE_EDITOR_TITLE, pid))
+    // SAFETY: both titles are static, NUL-terminated `w!` strings.
+    unsafe {
+        find_window_of(SETTINGS_TITLE_W, pid)
+            .or_else(|| find_window_of(crate::zone_overlay::ZONE_EDITOR_TITLE_W, pid))
+    }
 }
 
 fn current_pid() -> u32 {
@@ -562,13 +574,17 @@ fn current_pid() -> u32 {
 }
 
 /// The top-level window titled `title` that belongs to process `pid`.
-fn find_window_of(title: &str, pid: u32) -> Option<HWND> {
-    let title = encode_wide(title);
-    // SAFETY: plain Win32 calls; `title` outlives them.
+///
+/// # Safety
+///
+/// `title` must point to a NUL-terminated UTF-16 string.
+unsafe fn find_window_of(title: PCWSTR, pid: u32) -> Option<HWND> {
+    // SAFETY: plain Win32 calls; the caller guarantees `title` is
+    // NUL-terminated.
     unsafe {
         let mut prev: HWND = std::ptr::null_mut();
         loop {
-            let hwnd = FindWindowExW(std::ptr::null_mut(), prev, std::ptr::null(), title.as_ptr());
+            let hwnd = FindWindowExW(std::ptr::null_mut(), prev, std::ptr::null(), title);
             if hwnd.is_null() {
                 return None;
             }
@@ -603,13 +619,12 @@ pub fn focus_settings_window() -> bool {
 /// Windows of another GameFrame process (an elevated relaunch overlapping the
 /// old instance) share the class name and are skipped.
 pub fn command_window() -> Option<HWND> {
-    let class = encode_wide(CLASS_NAME);
-    // SAFETY: plain Win32 calls; `class` outlives them.
+    // SAFETY: plain Win32 calls; the class name is static.
     unsafe {
         let pid = GetCurrentProcessId();
         let mut prev: HWND = std::ptr::null_mut();
         loop {
-            let hwnd = FindWindowExW(HWND_MESSAGE, prev, class.as_ptr(), std::ptr::null());
+            let hwnd = FindWindowExW(HWND_MESSAGE, prev, CLASS_NAME, std::ptr::null());
             if hwnd.is_null() {
                 return None;
             }
@@ -644,16 +659,15 @@ pub fn send(command: Command) -> bool {
 /// (`Duration::ZERO` = one attempt, for callers where "not running" is the
 /// normal case and must not stall).
 pub fn send_within(command: Command, timeout: Duration) -> bool {
-    let class = encode_wide(CLASS_NAME);
     let message = message_for(command.channel());
     let start = Instant::now();
     loop {
-        // SAFETY: plain Win32 calls; `class` outlives them.
+        // SAFETY: plain Win32 calls; the class name is static.
         unsafe {
             let hwnd = FindWindowExW(
                 HWND_MESSAGE,
                 std::ptr::null_mut(),
-                class.as_ptr(),
+                CLASS_NAME,
                 std::ptr::null(),
             );
             if !hwnd.is_null() {
@@ -688,8 +702,7 @@ mod tests {
             // SAFETY: our own window, created on this thread.
             unsafe {
                 DestroyWindow(self.0);
-                let class = encode_wide(SESSION_CLASS_NAME);
-                UnregisterClassW(class.as_ptr(), GetModuleHandleW(std::ptr::null()));
+                UnregisterClassW(SESSION_CLASS_NAME, GetModuleHandleW(std::ptr::null()));
             }
         }
     }
@@ -778,12 +791,23 @@ mod tests {
             "Local\\GameFrame-",
             crate::single_instance::MUTEX_NAME,
         );
-        expect("CommandClass", "GameFrame.CommandChannel-", CLASS_NAME);
-        expect(
-            "QuitMessage",
-            "GameFrame.RestrictedCommand-",
-            RESTRICTED_MESSAGE_NAME,
-        );
+        // SAFETY: a `w!` string is null-terminated.
+        let class_name = unsafe { crate::wide::decode_wide(CLASS_NAME) };
+        expect("CommandClass", "GameFrame.CommandChannel-", &class_name);
+        // SAFETY: as above.
+        let message_name = unsafe { crate::wide::decode_wide(RESTRICTED_MESSAGE_NAME) };
+        expect("QuitMessage", "GameFrame.RestrictedCommand-", &message_name);
+    }
+
+    #[test]
+    fn wide_window_titles_match_the_titles_the_windows_get() {
+        use crate::zone_overlay::{ZONE_EDITOR_TITLE, ZONE_EDITOR_TITLE_W};
+        // SAFETY: a `w!` string is null-terminated.
+        let settings = unsafe { crate::wide::decode_wide(SETTINGS_TITLE_W) };
+        assert_eq!(settings, SETTINGS_TITLE);
+        // SAFETY: as above.
+        let editor = unsafe { crate::wide::decode_wide(ZONE_EDITOR_TITLE_W) };
+        assert_eq!(editor, ZONE_EDITOR_TITLE);
     }
 
     #[test]

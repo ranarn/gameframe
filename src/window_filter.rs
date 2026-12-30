@@ -624,9 +624,10 @@ fn loaded_module_names(pid: u32) -> Vec<String> {
     }
 
     let mut names = Vec::new();
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+    let mut entry = MODULEENTRY32W {
+        dwSize: size_of::<MODULEENTRY32W>() as u32,
+        ..Default::default()
+    };
 
     // Safety: `snapshot` is the live handle just created above; `entry` is a
     // valid, correctly-sized out-pointer with `dwSize` set, per
@@ -776,8 +777,8 @@ pub(crate) fn is_window_cloaked(hwnd: HWND) -> bool {
         DwmGetWindowAttribute(
             hwnd,
             DWMWA_CLOAKED as u32,
-            &mut is_cloaked as *mut i32 as *mut core::ffi::c_void,
-            std::mem::size_of::<i32>() as u32,
+            (&raw mut is_cloaked).cast(),
+            size_of::<i32>() as u32,
         )
     };
     hresult >= 0 && is_cloaked != 0

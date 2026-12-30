@@ -68,6 +68,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// The title of the zone editor's window (also what the hang watchdog of the
 /// zone-editor child process finds it by).
 pub(crate) const ZONE_EDITOR_TITLE: &str = "GameFrame zone editor";
+/// [`ZONE_EDITOR_TITLE`] for the Win32 lookup.
+pub(crate) const ZONE_EDITOR_TITLE_W: windows_sys::core::PCWSTR =
+    windows_sys::core::w!("GameFrame zone editor");
 
 /// Drawn size of a resize handle square, in egui points (scales with DPI, so
 /// it stays usable at 100-200 %).
@@ -1530,13 +1533,13 @@ mod window_frame_tests {
     }
 
     fn create_window(style: u32) -> TestWindow {
-        let class = crate::wide::encode_wide("STATIC");
+        let class = windows_sys::core::w!("STATIC");
         // Safety: built-in STATIC class, no parent; destroyed by `TestWindow`.
         let hwnd = unsafe {
             CreateWindowExW(
                 0,
-                class.as_ptr(),
-                class.as_ptr(),
+                class,
+                class,
                 style,
                 0,
                 0,
@@ -1558,10 +1561,7 @@ mod window_frame_tests {
     }
 
     fn sizes(hwnd: HWND) -> ((i32, i32), (i32, i32)) {
-        // SAFETY: all-zero bytes are a valid value of this plain C struct.
-        let (mut window, mut client) = (unsafe { std::mem::zeroed::<RECT>() }, unsafe {
-            std::mem::zeroed::<RECT>()
-        });
+        let (mut window, mut client) = (RECT::default(), RECT::default());
         // Safety: valid out-buffers, live window.
         unsafe {
             GetWindowRect(hwnd, &mut window);

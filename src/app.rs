@@ -276,8 +276,7 @@ fn run_zone_editor_process() -> std::io::Result<Option<i32>> {
 /// Dispatches the messages waiting for this thread. `false` after a `WM_QUIT`,
 /// which is posted again so the next pump sees it too.
 fn pump_pending_messages() -> bool {
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    let mut msg = MSG::default();
     // SAFETY: `msg` is a valid out-pointer; the calls take the message just read.
     unsafe {
         while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -370,8 +369,7 @@ fn run_event_loop(
     // Prewarm the "Apply to Window" list so the first menu open has content.
     tray.refresh_apply_to_window_menu(config_dir);
 
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    let mut msg = MSG::default();
     loop {
         // Waiting here is healthy; the label tells an idle pump from a stuck step.
         crate::watchdog::step("event loop: waiting for a message");

@@ -2,7 +2,6 @@
 
 use super::{Win32Error, is_window_hung_logged};
 use crate::profile_store::TaskbarHideMode;
-use crate::wide::encode_wide;
 use crate::window_filter;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -16,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsHungAppWindow, IsWindowVisible, SW_HIDE, SW_SHOW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow, ShowWindowAsync, WindowFromPoint,
 };
+use windows_sys::core::w;
 
 /// The current on/off state of the taskbar auto-hide toggle -- fully
 /// independent of [`super::RestoreState`]/the borderless toggle's state (see this
@@ -298,9 +298,10 @@ pub(crate) fn gather_taskbar_judgement(taskbar: HWND) -> TaskbarJudgement {
         right: 0,
         bottom: 0,
     };
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     // Safety: plain queries on a live handle with valid out-pointers.
     let (visible, on_top, monitor_ok, rect_ok) = unsafe {
         let rect_ok = GetWindowRect(taskbar, &mut rect) != 0;
@@ -487,11 +488,12 @@ fn send_appbar_setstate(hwnd: HWND, lparam: isize) -> Result<(), Win32Error> {
     if taskbar_is_hung(hwnd) {
         return Err(Win32Error::WindowHung);
     }
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut data: APPBARDATA = unsafe { std::mem::zeroed() };
-    data.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
-    data.hWnd = hwnd;
-    data.lParam = lparam;
+    let mut data = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        hWnd: hwnd,
+        lParam: lparam,
+        ..Default::default()
+    };
 
     // Safety: `data` is a validly-sized, zero-initialized `APPBARDATA` with
     // `cbSize`/`hWnd`/`lParam` populated per `SHAppBarMessage`'s documented
@@ -517,10 +519,11 @@ pub(crate) fn read_appbar_flags(hwnd: HWND) -> Option<u32> {
     if taskbar_is_hung(hwnd) {
         return None;
     }
-    // SAFETY: all-zero bytes are a valid value of this plain C struct.
-    let mut data: APPBARDATA = unsafe { std::mem::zeroed() };
-    data.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
-    data.hWnd = hwnd;
+    let mut data = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        hWnd: hwnd,
+        ..Default::default()
+    };
 
     // Safety: `data` is a validly-sized, zero-initialized `APPBARDATA` with
     // `cbSize`/`hWnd` populated per `SHAppBarMessage`'s documented
@@ -548,11 +551,10 @@ pub(crate) fn state_from_flags(current_flags: u32) -> TaskbarAutohideState {
 
 /// Finds the taskbar's own window handle via `FindWindowW(L"Shell_TrayWnd", NULL)`.
 pub(crate) fn find_taskbar_window() -> Result<HWND, Win32Error> {
-    let class_name = encode_wide("Shell_TrayWnd");
-    // Safety: `class_name` is a valid, null-terminated UTF-16 buffer kept
-    // alive for the duration of this call; the window-name pointer is null,
-    // which `FindWindowW` documents as "match any window title".
-    let hwnd = unsafe { FindWindowW(class_name.as_ptr(), std::ptr::null()) };
+    // Safety: the class name is a static, null-terminated UTF-16 string; the
+    // window-name pointer is null, which `FindWindowW` documents as "match any
+    // window title".
+    let hwnd = unsafe { FindWindowW(w!("Shell_TrayWnd"), std::ptr::null()) };
     if hwnd.is_null() {
         return Err(Win32Error::TaskbarNotFound);
     }
